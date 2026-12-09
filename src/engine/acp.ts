@@ -1,0 +1,344 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { isAbsolute } from "node:path";
+import { Readable, Writable } from "node:stream";
+import { client, methods, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import type { ClientConnection } from "@agentclientprotocol/sdk";
+import { toMcpServer, toStopped } from "./acp-map.js";
+import type { Engine, TurnHooks, TurnInput, TurnResult } from "./engine.js";
+import { buildPrompt } from "./prompt.js";
+import { TurnRun } from "./turn-run.js";
+
+export type AcpEngineOptions = {
+  /** Shown in messages and reports. */
+  name: string;
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+  /** How long to wait for the process to answer `initialize`, and for a session to open. Default 60 000. */
+  startTimeoutMs?: number;
+  /** After a cancel, how long to wait for the engine to stop before closing it. Default 5 000. */
+  cancelGraceMs?: number;
+};
+
+export type EngineDetails = {
+  /** From `initialize`, when the engine gives it. */
+  agent: { name: string; version: string } | null;
+  /** From the latest `session/new`, when the engine gives it. How the engine decides what needs a yes. */
+  modes: { current: string; available: string[] } | null;
+};
+
+export interface AcpEngine extends Engine {
+  /** Starts the process and runs `initialize`. Safe to call again. Throws when it cannot start. */
+  start(): Promise<EngineDetails>;
+  details(): EngineDetails;
+}
+
+/** The engine cannot go on (`fatal`) or the turn failed but the engine is fine (not `fatal`). */
+class EngineError extends Error {
+  constructor(
+    message: string,
+    readonly fatal: boolean,
+  ) {
+    super(message);
+  }
+}
+
+type Exit = { kind: "exit"; code: number | null; signal: string | null } | { kind: "spawn-error"; error: Error };
+
+type Live = {
+  child: ChildProcessWithoutNullStreams;
+  conn: ClientConnection;
+  exited: Promise<Exit>;
+  stderr: () => string;
+  agent: EngineDetails["agent"];
+};
+
+type Session = { id: string; key: string; modes: EngineDetails["modes"] };
+
+type State =
+  | { kind: "idle" }
+  | { kind: "starting"; live: Promise<Live> }
+  | { kind: "ready"; live: Live; session: Session | null }
+  | { kind: "turn"; live: Live; session: Session | null; run: TurnRun }
+  | { kind: "closed" }
+  | { kind: "failed"; reason: string };
+
+const AUTH_REQUIRED = -32000;
+
+export function acpEngine(options: AcpEngineOptions): AcpEngine {
+  return new AcpEngineImpl(options);
+}
+
+class AcpEngineImpl implements AcpEngine {
+  readonly name: string;
+  private state: State = { kind: "idle" };
+  private lastSession: Session | null = null;
+  private lastAgent: EngineDetails["agent"] = null;
+  private readonly startTimeoutMs: number;
+  private readonly cancelGraceMs: number;
+
+  constructor(private readonly options: AcpEngineOptions) {
+    this.name = options.name;
+    this.startTimeoutMs = options.startTimeoutMs ?? 60_000;
+    this.cancelGraceMs = options.cancelGraceMs ?? 5_000;
+  }
+
+  details(): EngineDetails {
+    return { agent: this.lastAgent, modes: this.lastSession?.modes ?? null };
+  }
+
+  async start(): Promise<EngineDetails> {
+    const s = this.state;
+    switch (s.kind) {
+      case "ready":
+      case "turn":
+        return this.details();
+      case "starting":
+        await s.live;
+        return this.details();
+      case "closed":
+        throw new EngineError("The engine is closed.", true);
+      case "failed":
+        throw new EngineError(s.reason, true);
+      case "idle": {
+        const launching = this.launch();
+        const mine: State = { kind: "starting", live: launching };
+        this.state = mine;
+        try {
+          const live = await launching;
+          if (this.state !== mine) {
+            await terminate(live);
+            throw new EngineError("The engine was closed while it started.", true);
+          }
+          this.lastAgent = live.agent;
+          this.state = { kind: "ready", live, session: null };
+          return this.details();
+        } catch (e) {
+          if (this.state === mine) this.state = { kind: "failed", reason: explain(e, this.name).message };
+          throw e instanceof EngineError ? e : new EngineError(explain(e, this.name).message, true);
+        }
+      }
+    }
+  }
+
+  async turn(input: TurnInput, on: TurnHooks = {}): Promise<TurnResult> {
+    const startedAt = performance.now();
+    const run = new TurnRun(startedAt, on);
+    if (on.signal?.aborted) return run.result("cancelled");
+
+    const s0 = this.state;
+    if (s0.kind === "turn" || s0.kind === "starting") return run.result("error", "A turn is already running on this engine.");
+    if (s0.kind === "closed") return run.result("error", "The engine is closed.");
+    if (s0.kind === "failed") return run.result("error", s0.reason);
+    if (s0.kind === "idle") {
+      try {
+        await this.start();
+      } catch (e) {
+        return run.result(on.signal?.aborted ? "cancelled" : "error", explain(e, this.name).message);
+      }
+    }
+
+    // The check and the move to "turn" happen with no await between them, so two turns cannot both pass.
+    const s = this.state;
+    if (s.kind !== "ready") return run.result("error", s.kind === "turn" ? "A turn is already running on this engine." : "The engine is not ready.");
+    const { live } = s;
+    this.state = { kind: "turn", live, session: s.session, run };
+
+    let graceTimer: NodeJS.Timeout | undefined;
+    let graceOver!: () => void;
+    const graceExpired = new Promise<{ tag: "grace" }>((resolve) => (graceOver = () => resolve({ tag: "grace" })));
+    const cancel = () => {
+      if (run.cancelling) return;
+      run.cancelAsks();
+      if (run.sessionId) void live.conn.agent.notify(methods.agent.session.cancel, { sessionId: run.sessionId }).catch(() => {});
+      graceTimer = setTimeout(graceOver, this.cancelGraceMs);
+    };
+    on.signal?.addEventListener("abort", cancel, { once: true });
+    if (on.signal?.aborted) cancel(); // it fired while the engine was starting
+
+    try {
+      const session = await this.openSession(live, s.session, input);
+      run.sessionId = session.id;
+      this.state = { kind: "turn", live, session, run };
+      if (run.cancelling) {
+        this.backToReady(live, session);
+        return run.result("cancelled");
+      }
+
+      const prompt = live.conn.agent
+        .request(methods.agent.session.prompt, { sessionId: session.id, prompt: buildPrompt(input.memory, input.event) })
+        .then((r) => ({ tag: "response" as const, stop: toStopped(r.stopReason) }));
+      const outcome = await this.guard(live, Promise.race([prompt, graceExpired]));
+
+      if (outcome.tag === "grace") {
+        await this.fail(live, "The engine did not stop when asked, so I closed it.");
+        return run.result("cancelled");
+      }
+      this.backToReady(live, session);
+      return run.result(outcome.stop);
+    } catch (e) {
+      if (this.isClosed()) return run.result("cancelled");
+      const { message, fatal } = explain(e, this.name);
+      if (fatal) await this.fail(live, message);
+      else this.backToReady(live, this.sessionOf(this.state));
+      // After a cancel, an error from the engine is how some engines say "stopped".
+      return run.cancelling && !fatal ? run.result("cancelled") : run.result("error", message);
+    } finally {
+      clearTimeout(graceTimer);
+      on.signal?.removeEventListener("abort", cancel);
+      // Stray asks and updates from a turn that is over must find no turn.
+      run.cancelAsks();
+    }
+  }
+
+  async close(): Promise<void> {
+    const prev = this.state;
+    if (prev.kind === "closed") return;
+    this.state = { kind: "closed" };
+    if (prev.kind === "turn") prev.run.cancelAsks();
+    const live = prev.kind === "starting" ? await prev.live.catch(() => null) : "live" in prev ? prev.live : null;
+    if (live) await terminate(live);
+  }
+
+  /** A method, so TypeScript does not keep an earlier narrowing of `state` across awaits. */
+  private isClosed(): boolean {
+    return this.state.kind === "closed";
+  }
+
+  private sessionOf(s: State): Session | null {
+    return s.kind === "turn" || s.kind === "ready" ? s.session : null;
+  }
+
+  private backToReady(live: Live, session: Session | null): void {
+    if (this.state.kind === "turn") this.state = { kind: "ready", live, session };
+  }
+
+  private async fail(live: Live, reason: string): Promise<void> {
+    if (this.state.kind !== "closed") this.state = { kind: "failed", reason };
+    await terminate(live);
+  }
+
+  /** Waits for `work`, but gives up the moment the process exits or a protocol error ends it. */
+  private guard<T>(live: Live, work: Promise<T>, timeout?: { ms: number; message: string }): Promise<T> {
+    return guarded(work, live.exited, (x) => describeExit(x, this.options, live.stderr()), timeout);
+  }
+
+  private async openSession(live: Live, current: Session | null, input: TurnInput): Promise<Session> {
+    const key = JSON.stringify([input.cwd, input.tools ?? []]);
+    if (current?.key === key) return current;
+    if (!isAbsolute(input.cwd)) throw new EngineError(`The folder must be an absolute path: ${input.cwd}`, false);
+    const res = await this.guard(
+      live,
+      live.conn.agent.request(methods.agent.session.new, { cwd: input.cwd, mcpServers: (input.tools ?? []).map(toMcpServer) }),
+      { ms: this.startTimeoutMs, message: `The engine did not open a session within ${this.startTimeoutMs / 1000} seconds.` },
+    );
+    const session: Session = {
+      id: res.sessionId,
+      key,
+      modes: res.modes ? { current: res.modes.currentModeId, available: res.modes.availableModes.map((m) => m.name) } : null,
+    };
+    this.lastSession = session;
+    return session;
+  }
+
+  private async launch(): Promise<Live> {
+    const { command, args, env } = this.options;
+    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
+
+    let stderrTail = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      stderrTail = (stderrTail + chunk).slice(-2000);
+    });
+    // A dead process makes writes fail. The exit is reported through `exited`, so ignore these.
+    child.stdin.on("error", () => {});
+    const exited = new Promise<Exit>((resolve) => {
+      child.once("error", (error) => resolve({ kind: "spawn-error", error }));
+      child.once("close", (code, signal) => resolve({ kind: "exit", code, signal }));
+    });
+
+    const conn = client({ name: "millhand" })
+      .onRequest(methods.client.session.requestPermission, async ({ params }) => {
+        const s = this.state;
+        if (s.kind !== "turn" || s.run.sessionId !== params.sessionId) return { outcome: { outcome: "cancelled" } };
+        return s.run.ask(params);
+      })
+      .onNotification(methods.client.session.update, ({ params }) => {
+        const s = this.state;
+        if (s.kind === "turn" && s.run.sessionId === params.sessionId) s.run.record(params.update);
+      })
+      .connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)));
+
+    const live: Live = { child, conn, exited, stderr: () => stderrTail, agent: null };
+    try {
+      const init = await this.guard(
+        live,
+        conn.agent.request(methods.agent.initialize, {
+          protocolVersion: PROTOCOL_VERSION,
+          // No file-system or terminal capabilities: the engine uses its own tools, and each one asks first.
+          clientCapabilities: {},
+          clientInfo: { name: "millhand", version: "0.0.0" },
+        }),
+        { ms: this.startTimeoutMs, message: `The engine did not answer within ${this.startTimeoutMs / 1000} seconds.` },
+      );
+      if (init.protocolVersion !== PROTOCOL_VERSION) {
+        throw new EngineError(`The engine speaks protocol version ${init.protocolVersion}. Millhand speaks ${PROTOCOL_VERSION}.`, true);
+      }
+      live.agent = init.agentInfo ? { name: init.agentInfo.name, version: init.agentInfo.version } : null;
+      return live;
+    } catch (e) {
+      await terminate(live);
+      throw e;
+    }
+  }
+}
+
+/** Turns anything thrown while talking to the engine into a message and a verdict on whether the engine is still usable. */
+function explain(e: unknown, name: string): { message: string; fatal: boolean } {
+  if (e instanceof EngineError) return { message: e.message, fatal: e.fatal };
+  const code = typeof e === "object" && e !== null && "code" in e && typeof e.code === "number" ? e.code : null;
+  const text = e instanceof Error ? e.message : String(e);
+  if (code === AUTH_REQUIRED) {
+    return { message: `${name} needs you to sign in first. Sign in to it in its own app, then try again. Millhand never handles that sign-in.`, fatal: true };
+  }
+  if (code !== null) return { message: `The engine returned an error (${code}): ${text}`, fatal: false };
+  return { message: `The connection to the engine failed: ${text}`, fatal: true };
+}
+
+function describeExit(x: Exit, o: AcpEngineOptions, stderr: string): string {
+  const shown = [o.command, ...o.args].join(" ");
+  if (x.kind === "spawn-error") {
+    const code = (x.error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return `Could not start "${shown}": the command was not found. Install it, or give a different command.`;
+    return `Could not start "${shown}": ${x.error.message}`;
+  }
+  const how = x.signal ? `was stopped by ${x.signal}` : `exited with code ${x.code}`;
+  const tail = stderr.trim().split("\n").slice(-5).join("\n");
+  return `The engine ${how}.${tail ? ` Its last output:\n${tail}` : ""}`;
+}
+
+function guarded<T>(work: Promise<T>, exited: Promise<Exit>, describe: (x: Exit) => string, timeout?: { ms: number; message: string }): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const stop = new Promise<never>((_, reject) => {
+    void exited.then((x) => reject(new EngineError(describe(x), true)));
+    if (timeout) timer = setTimeout(() => reject(new EngineError(timeout.message, true)), timeout.ms);
+  });
+  // A failed request often shows first as a closed connection. Look for the exit before blaming the protocol.
+  const checked = work.catch(async (e: unknown) => {
+    const x = await Promise.race([exited, new Promise<null>((r) => setTimeout(r, 250, null).unref())]);
+    throw x ? new EngineError(describe(x), true) : e;
+  });
+  return Promise.race([checked, stop]).finally(() => clearTimeout(timer));
+}
+
+async function terminate(live: Live): Promise<void> {
+  live.conn.close();
+  live.child.stdin.end();
+  const timer = setTimeout(() => live.child.kill("SIGKILL"), 2_000);
+  live.child.kill("SIGTERM");
+  try {
+    await live.exited;
+  } finally {
+    clearTimeout(timer);
+  }
+}
