@@ -59,7 +59,7 @@ describe("trial against the fake agent", () => {
     expect(report!.details.agent).toEqual({ name: "fake-agent", version: "0.0.1" });
     expect(done.out).toContain("Engine: fake-agent");
     expect(done.out).toContain("1. Memory we place in the prompt reaches the engine, and it uses it: PASS");
-    expect(done.out).toContain("3. The engine's permission requests reach us, and our answer is obeyed: PASS");
+    expect(done.out).toContain("3. The engine's permission requests reach us, and our decision is obeyed: PASS");
   }, 30_000);
 
   it("says plainly when the engine writes the file without asking", async () => {
@@ -67,7 +67,7 @@ describe("trial against the fake agent", () => {
     expect(done.code).toBe(0);
     const permission = report!.checks.find((c) => c.id === "permission")!;
     expect(permission.verdict).toBe("fail");
-    expect(permission.findings.join("\n")).toContain("wrote the file with no ask");
+    expect(permission.findings.join("\n")).toContain("wrote the file with no permission request");
   }, 30_000);
 
   it("keeps its own folder tidy", async () => {
