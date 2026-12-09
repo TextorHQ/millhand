@@ -160,6 +160,18 @@ describe("session", () => {
     expect(withTool.sessions).toBe(3);
   });
 
+  it("keeps a thread's history, and keeps it out of every other thread", async () => {
+    const engine = fakeEngine();
+    const cwd = tempDir();
+    await engine.turn(input("the word is larkspur", { cwd, thread: "a" }));
+    const same = await engine.turn(input("recall:larkspur", { cwd, thread: "a" }));
+    const other = await engine.turn(input("recall:larkspur", { cwd, thread: "b" }));
+    const back = await engine.turn(input("recall:larkspur", { cwd, thread: "a" }));
+    expect(same.reply).toBe("yes");
+    expect(other.reply).toBe("no");
+    expect(back.reply).toBe("yes");
+  });
+
   it("reports how the agent decides what needs a yes", async () => {
     const engine = fakeEngine();
     await engine.turn(input("hello"));

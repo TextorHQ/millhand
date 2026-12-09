@@ -36,5 +36,5 @@ export function tempDir(): string {
 }
 
 export function input(event: string, overrides: Partial<TurnInput> = {}): TurnInput {
-  return { cwd: tempDir(), memory: EMPTY_MEMORY, event, ...overrides };
+  return { thread: "t", cwd: tempDir(), memory: EMPTY_MEMORY, event, ...overrides };
 }

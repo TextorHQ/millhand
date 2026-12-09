@@ -4,7 +4,14 @@ export type Memory = { standing: string; cued: string; recent: string };
 /** Offered to the engine so it can ask memory for more. */
 export type ToolServer = { name: string; command: string; args: string[]; env?: Record<string, string> };
 
-export type TurnInput = { cwd: string; memory: Memory; event: string; tools?: ToolServer[] };
+export type TurnInput = {
+  /** Which conversation this turn belongs to. An engine keeps its own history per thread, so what was said on one thread never reaches another. */
+  thread: string;
+  cwd: string;
+  memory: Memory;
+  event: string;
+  tools?: ToolServer[];
+};
 
 /** Something the engine wants a yes for. */
 export type Ask = { id: string; title: string; kind: string; detail: unknown };

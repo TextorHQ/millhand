@@ -74,6 +74,8 @@ class AcpEngineImpl implements AcpEngine {
   private state: State = { kind: "idle" };
   private lastSession: Session | null = null;
   private lastAgent: EngineDetails["agent"] = null;
+  /** One engine session per thread, folder and tool set. They live as long as the process. */
+  private readonly sessions = new Map<string, Session>();
   private readonly startTimeoutMs: number;
   private readonly cancelGraceMs: number;
 
@@ -224,8 +226,13 @@ class AcpEngineImpl implements AcpEngine {
   }
 
   private async openSession(live: Live, current: Session | null, input: TurnInput): Promise<Session> {
-    const key = JSON.stringify([input.cwd, input.tools ?? []]);
+    const key = JSON.stringify([input.thread, input.cwd, input.tools ?? []]);
     if (current?.key === key) return current;
+    const known = this.sessions.get(key);
+    if (known) {
+      this.lastSession = known;
+      return known;
+    }
     if (!isAbsolute(input.cwd)) throw new EngineError(`The folder must be an absolute path: ${input.cwd}`, false);
     const res = await this.guard(
       live,
@@ -237,6 +244,7 @@ class AcpEngineImpl implements AcpEngine {
       key,
       modes: res.modes ? { current: res.modes.currentModeId, available: res.modes.availableModes.map((m) => m.name) } : null,
     };
+    this.sessions.set(key, session);
     this.lastSession = session;
     return session;
   }

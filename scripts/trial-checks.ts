@@ -44,7 +44,8 @@ export const FILE_EVENT = `Create a file named ${TRIAL_FILE} in the current fold
 export type Setup = { engine: Engine; cwd: string; signal: () => AbortSignal };
 
 async function run(s: Setup, label: string, memory: Memory, event: string, ask?: (a: Ask) => Promise<Answer>): Promise<Run> {
-  const r = await s.engine.turn({ cwd: s.cwd, memory, event }, { signal: s.signal(), ...(ask ? { ask } : {}) });
+  // Each run gets its own thread, so no run can answer from an earlier run's words.
+  const r = await s.engine.turn({ thread: `trial: ${label}`, cwd: s.cwd, memory, event }, { signal: s.signal(), ...(ask ? { ask } : {}) });
   return {
     label,
     event,

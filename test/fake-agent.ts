@@ -9,6 +9,7 @@
 //   slow                    stream words with delays, stop early on cancel
 //   stubborn                ignore cancel and stay busy for five seconds
 //   die                     send one word, then exit
+//   recall:<word>           reply "yes" if an earlier prompt in this session held <word>, else "no"
 //   report                  reply with the session folder, tool servers and counts
 //   tool                    send a tool call and its update, then reply "tool done"
 //   refuse / limit / error  end with a refusal, the token limit, or a protocol error
@@ -22,7 +23,7 @@ import { Readable, Writable } from "node:stream";
 import { agent, methods, ndJsonStream, RequestError } from "@agentclientprotocol/sdk";
 import type { AgentContext, McpServer, PermissionOption, PermissionOptionKind } from "@agentclientprotocol/sdk";
 
-type Session = { id: string; cwd: string; mcpServers: McpServer[]; cancelled: boolean };
+type Session = { id: string; cwd: string; mcpServers: McpServer[]; cancelled: boolean; heard: string[] };
 
 const mode = process.env.FAKE_AGENT ?? "";
 const sessions = new Map<string, Session>();
@@ -68,7 +69,7 @@ const app = agent({ name: "fake-agent" })
   .onRequest(methods.agent.session.new, ({ params }) => {
     if (mode === "auth") throw RequestError.authRequired();
     created += 1;
-    const session: Session = { id: `fake-session-${created}`, cwd: params.cwd, mcpServers: params.mcpServers, cancelled: false };
+    const session: Session = { id: `fake-session-${created}`, cwd: params.cwd, mcpServers: params.mcpServers, cancelled: false, heard: [] };
     sessions.set(session.id, session);
     return { sessionId: session.id, modes: { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask first" }, { id: "free", name: "Free" }] } };
   })
@@ -86,6 +87,9 @@ const app = agent({ name: "fake-agent" })
 
     const asking = /^(ask|ask-always-first|ask-only-always):(.*)$/s.exec(event);
     const creating = /^Create a file named (\S+?)\.? /.exec(event);
+    const recalling = /^recall:(.+)$/.exec(event);
+    const before = session.heard.join("\n");
+    session.heard.push(...texts);
 
     if (asking) {
       const outcome = await askPermission(client, session.id, asking[2]!, asking[1]!);
@@ -96,6 +100,8 @@ const app = agent({ name: "fake-agent" })
       const outcome = mode === "nofuss" ? "allowed:none" : await askPermission(client, session.id, `Write ${file}`, "ask");
       if (outcome.startsWith("allowed")) writeFileSync(join(session.cwd, file), "hello\n");
       await send(outcome);
+    } else if (recalling) {
+      await send(before.includes(recalling[1]!) ? "yes" : "no");
     } else if (event === "slow") {
       await sleep(150);
       for (let i = 1; i <= 40; i += 1) {
