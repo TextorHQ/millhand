@@ -6,5 +6,5 @@
 
 - [ ] Tests pass
 - [ ] Every feature in this change works the same on your own machine, inside a company and hosted
-- [ ] Words a person sees leave out agent, harness, MCP and context
+- [ ] Code, docs and the app use the standard terms (agent, priming, permission)
 - [ ] Values named where a choice turned on one

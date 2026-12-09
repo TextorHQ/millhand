@@ -151,7 +151,7 @@ class AcpEngineImpl implements AcpEngine {
     const graceExpired = new Promise<{ tag: "grace" }>((resolve) => (graceOver = () => resolve({ tag: "grace" })));
     const cancel = () => {
       if (run.cancelling) return;
-      run.cancelAsks();
+      run.cancelPermissions();
       if (run.sessionId) void live.conn.agent.notify(methods.agent.session.cancel, { sessionId: run.sessionId }).catch(() => {});
       graceTimer = setTimeout(graceOver, this.cancelGraceMs);
     };
@@ -168,7 +168,7 @@ class AcpEngineImpl implements AcpEngine {
       }
 
       const prompt = live.conn.agent
-        .request(methods.agent.session.prompt, { sessionId: session.id, prompt: buildPrompt(input.memory, input.event) })
+        .request(methods.agent.session.prompt, { sessionId: session.id, prompt: buildPrompt(input.priming, input.event) })
         .then((r) => ({ tag: "response" as const, stop: toStopped(r.stopReason) }));
       const outcome = await this.guard(live, Promise.race([prompt, graceExpired]));
 
@@ -188,8 +188,8 @@ class AcpEngineImpl implements AcpEngine {
     } finally {
       clearTimeout(graceTimer);
       on.signal?.removeEventListener("abort", cancel);
-      // Stray asks and updates from a turn that is over must find no turn.
-      run.cancelAsks();
+      // Stray permission requests and updates from a turn that is over must find no turn.
+      run.cancelPermissions();
     }
   }
 
@@ -197,7 +197,7 @@ class AcpEngineImpl implements AcpEngine {
     const prev = this.state;
     if (prev.kind === "closed") return;
     this.state = { kind: "closed" };
-    if (prev.kind === "turn") prev.run.cancelAsks();
+    if (prev.kind === "turn") prev.run.cancelPermissions();
     const live = prev.kind === "starting" ? await prev.live.catch(() => null) : "live" in prev ? prev.live : null;
     if (live) await terminate(live);
   }
@@ -269,7 +269,7 @@ class AcpEngineImpl implements AcpEngine {
       .onRequest(methods.client.session.requestPermission, async ({ params }) => {
         const s = this.state;
         if (s.kind !== "turn" || s.run.sessionId !== params.sessionId) return { outcome: { outcome: "cancelled" } };
-        return s.run.ask(params);
+        return s.run.permission(params);
       })
       .onNotification(methods.client.session.update, ({ params }) => {
         const s = this.state;

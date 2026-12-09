@@ -6,7 +6,7 @@ import { afterEach } from "vitest";
 import { acpEngine, type AcpEngine, type AcpEngineOptions } from "../src/engine/acp.js";
 import type { TurnInput } from "../src/engine/engine.js";
 
-export const EMPTY_MEMORY = { standing: "", cued: "", recent: "" };
+export const EMPTY_PRIMING = { standing: "", cued: "", recent: "" };
 
 /** The command that runs the fake agent. It also works as the trial's `--command`. */
 export const FAKE_AGENT_COMMAND = {
@@ -36,5 +36,5 @@ export function tempDir(): string {
 }
 
 export function input(event: string, overrides: Partial<TurnInput> = {}): TurnInput {
-  return { thread: "t", cwd: tempDir(), memory: EMPTY_MEMORY, event, ...overrides };
+  return { thread: "t", cwd: tempDir(), priming: EMPTY_PRIMING, event, ...overrides };
 }

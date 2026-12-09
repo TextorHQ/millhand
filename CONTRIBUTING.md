@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. Millhand is public so that anyone can read how a hand works, check it, and improve it.
+Thank you for helping. Millhand is public so that anyone can read how an agent works, check it, and improve it.
 
 ## Ways to help
 

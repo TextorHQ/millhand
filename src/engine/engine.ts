@@ -1,26 +1,26 @@
-/** Memory as Mordant's brief renders it: three texts, already escaped and marked as evidence. Any may be empty. */
-export type Memory = { standing: string; cued: string; recent: string };
+/** What Mordant returns to prime a turn: three texts, already escaped and marked as evidence. Any may be empty. */
+export type Priming = { standing: string; cued: string; recent: string };
 
-/** Offered to the engine so it can ask memory for more. */
+/** An MCP server offered to the engine, so it can query memory for more. */
 export type ToolServer = { name: string; command: string; args: string[]; env?: Record<string, string> };
 
 export type TurnInput = {
   /** Which conversation this turn belongs to. An engine keeps its own history per thread, so what was said on one thread never reaches another. */
   thread: string;
   cwd: string;
-  memory: Memory;
+  priming: Priming;
   event: string;
   tools?: ToolServer[];
 };
 
-/** Something the engine wants a yes for. */
-export type Ask = { id: string; title: string; kind: string; detail: unknown };
-export type Answer = "yes" | "no";
+/** A tool call the engine wants permission for. */
+export type PermissionRequest = { id: string; title: string; kind: string; detail: unknown };
+export type PermissionDecision = "allow" | "deny";
 
 export type TurnEvent =
-  | { type: "words"; text: string } // part of the reply
-  | { type: "work"; title: string; status: string } // a tool call or step, for the timeline
-  | { type: "ask"; ask: Ask; answer: Answer }; // recorded after it was answered
+  | { type: "text"; text: string } // part of the reply
+  | { type: "tool_call"; title: string; status: string } // a tool call or step, for the timeline
+  | { type: "permission"; request: PermissionRequest; decision: PermissionDecision }; // recorded after it was decided
 
 export type Stopped = "done" | "cancelled" | "refused" | "limit" | "error";
 
@@ -36,13 +36,13 @@ export type TurnResult = {
 
 export type TurnHooks = {
   event?: (e: TurnEvent) => void;
-  ask?: (a: Ask) => Promise<Answer>;
+  onPermission?: (request: PermissionRequest) => Promise<PermissionDecision>;
   signal?: AbortSignal;
 };
 
 export interface Engine {
   readonly name: string;
-  /** One turn. `ask` is awaited for every permission request; with no handler every ask is answered "no". A turn never throws: failures come back as `stopped: "error"`. */
+  /** One turn. `onPermission` is awaited for every permission request; with no handler every request is denied. A turn never throws: failures come back as `stopped: "error"`. */
   turn(input: TurnInput, on?: TurnHooks): Promise<TurnResult>;
   close(): Promise<void>;
 }

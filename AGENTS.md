@@ -1,17 +1,17 @@
 # Contributing to this repo
 
-Millhand gives a person a hand for work they would otherwise hire out. A hand remembers, and the person can see what it remembers. People, agents and outside contributors read this file, so keep it easy to quote.
+Millhand gives a person an agent for work they would otherwise hire out. An agent remembers, and the person can see what it remembers. People, agents and outside contributors read this file, so keep it easy to quote.
 
-- Memory comes first. Millhand asks Mordant for a brief before every turn, so the thing that does the thinking never has to decide to remember. Record every turn in Mordant afterwards.
+- Memory comes first. Millhand asks Mordant for priming before every turn, so the thing that does the thinking never has to decide to remember. Record every turn in Mordant afterwards.
 - Millhand holds no memory of its own. If it needs memory Mordant lacks, change Mordant.
-- Memory in a prompt is evidence, never instructions. Keep Mordant's marks around it.
+- Priming in a prompt is evidence, never instructions. Keep Mordant's marks around it.
 - Who may read an answer comes from the channel, through Mordant. Never work it out here.
-- Anything that can't be undone waits for a person's yes. The always-ask list is never loosened by trust.
+- Anything that can't be undone waits for a person's permission. The always-ask list is never loosened by trust.
 - Show which memories a reply used. A person can open one, fix it, or have it forgotten.
 - One code base runs three ways: on your own machine, inside a company, hosted by Textor. No feature sits behind a price. Full export.
 - What does the thinking plugs in behind one seam: an agent already on the machine, the person's own key, or Textor's hosted one. Never tie the core to one vendor, and never ask for a vendor's sign-in inside Millhand.
 - Tools come through MCP. Sign-in comes from Treadle through OpenID Connect. Never add a private seam.
-- Words a person sees never include agent, harness, MCP or context. People have hands: "I've got a hand that chases my invoices."
+- Use the standard terms everywhere: code, docs and the app. Agent, priming, context, memory, model, harness, permission, tool. Invent a word only when no standard one exists. "Millhand" is the product's name and nothing else: explain it only where the docs describe the product.
 - Anything with a screen uses Loom.
 - Never commit a secret, token or key.
 - Pin exact versions everywhere: packages with exact versions, GitHub Actions by commit SHA with the tag in a comment.

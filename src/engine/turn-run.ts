@@ -1,12 +1,12 @@
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionUpdate } from "@agentclientprotocol/sdk";
-import { chooseOption, toAsk, toTurnEvent } from "./acp-map.js";
-import type { Answer, Stopped, TurnEvent, TurnHooks, TurnResult } from "./engine.js";
+import { chooseOption, toPermissionRequest, toTurnEvent } from "./acp-map.js";
+import type { PermissionDecision, Stopped, TurnEvent, TurnHooks, TurnResult } from "./engine.js";
 
 const CANCELLED: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
 
-/** What one turn has seen so far: the reply, the timeline, the clock, and the pending asks. */
+/** What one turn has seen so far: the reply, the timeline, the clock, and the pending permission requests. */
 export class TurnRun {
-  /** Set once the session is open. Updates and asks for any other session are ignored. */
+  /** Set once the session is open. Updates and permission requests for any other session are ignored. */
   sessionId: string | null = null;
   /** True once cancel was requested, by the caller's signal or by close. */
   cancelling = false;
@@ -14,8 +14,8 @@ export class TurnRun {
   private events: TurnEvent[] = [];
   private firstWord: number | null = null;
   private titles = new Map<string, string>();
-  private releaseAsks!: () => void;
-  private asksReleased = new Promise<"released">((resolve) => (this.releaseAsks = () => resolve("released")));
+  private releasePermissions!: () => void;
+  private permissionsReleased = new Promise<"released">((resolve) => (this.releasePermissions = () => resolve("released")));
 
   constructor(
     private readonly startedAt: number,
@@ -25,35 +25,35 @@ export class TurnRun {
   record(update: SessionUpdate): void {
     const event = toTurnEvent(update, this.titles);
     if (!event) return;
-    if (event.type === "words") {
+    if (event.type === "text") {
       this.reply += event.text;
       this.firstWord ??= performance.now() - this.startedAt;
     }
     this.emit(event);
   }
 
-  /** Answers one permission request through the caller's handler. A handler that throws means "no". */
-  async ask(req: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+  /** Answers one permission request through the caller's handler. A handler that throws means "deny". */
+  async permission(req: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     if (this.cancelling) return CANCELLED;
-    const ask = toAsk(req);
-    const decide = this.hooks.ask ?? (async () => "no" as const);
-    const decided = decide(ask).then(
-      (a): Answer => (a === "yes" ? "yes" : "no"),
-      (): Answer => "no",
+    const request = toPermissionRequest(req);
+    const decide = this.hooks.onPermission ?? (async () => "deny" as const);
+    const decided = decide(request).then(
+      (d): PermissionDecision => (d === "allow" ? "allow" : "deny"),
+      (): PermissionDecision => "deny",
     );
-    const first = await Promise.race([decided, this.asksReleased]);
+    const first = await Promise.race([decided, this.permissionsReleased]);
     if (first === "released") return CANCELLED;
     const optionId = chooseOption(req.options, first);
-    // No one-time option for this answer: refuse by cancelling, and record what happened.
-    const effective: Answer = optionId === null ? "no" : first;
-    this.emit({ type: "ask", ask, answer: effective });
+    // No one-time option for this decision: refuse by cancelling, and record what happened.
+    const effective: PermissionDecision = optionId === null ? "deny" : first;
+    this.emit({ type: "permission", request, decision: effective });
     return optionId === null ? CANCELLED : { outcome: { outcome: "selected", optionId } };
   }
 
-  /** Releases every pending ask as cancelled. */
-  cancelAsks(): void {
+  /** Releases every pending permission request as cancelled. */
+  cancelPermissions(): void {
     this.cancelling = true;
-    this.releaseAsks();
+    this.releasePermissions();
   }
 
   result(stopped: Stopped, error?: string): TurnResult {
