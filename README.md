@@ -8,12 +8,31 @@ Site: https://millhands.app (not live yet).
 
 ## Where it stands
 
-Nothing runs yet. The first build is a desktop app for macOS, Windows and Linux that runs wholly on your own machine:
+Nothing you can use runs yet. The first build is a desktop app for macOS, Windows and Linux that runs wholly on your own machine:
 
 - a window, built with Tauri and [Loom](https://github.com/TextorHQ/loom);
 - the core, which runs the loop below;
 - Mordant in its local mode, for memory;
 - whatever does the thinking, plugged in behind one seam: an agent already on your machine, your own key, or one Textor hosts.
+
+## Try the trial
+
+The first engine is a tool you already have on your machine: Claude, Codex, Gemini CLI, or another that speaks the Agent Client Protocol. The trial checks two things against it, with no Millhand app:
+
+1. Memory that Millhand puts in the prompt reaches the engine, and the engine uses it. A record that gives an order, from a source we do not trust, is also tried. That result is a measurement, not a guarantee.
+2. When the engine wants a yes, we hear about it, and our answer holds. The trial answers no to a request to write a file, then looks for the file.
+
+```sh
+npm ci
+npm run trial -- --agent claude
+npm run trial -- --agent codex
+npm run trial -- --agent gemini
+npm run trial -- --command "<command and arguments>" --json report.json
+```
+
+The engine must already be installed and signed in. Millhand never asks for that sign-in and never sees it: if the engine wants one, the trial stops and tells you to sign in with its own app first. The trial works in a new empty folder, and refuses your home folder or a root. It prints a plain report and exits 0 whenever it ran, whatever it found. It exits 2 if it could not start.
+
+The first run of `claude` or `codex` downloads a small adapter with npx, which can take a minute. Each check calls the engine a few times, so it uses your plan with that tool.
 
 ## One turn
 
