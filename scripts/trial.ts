@@ -1,0 +1,175 @@
+// Runs three checks against a real engine. See the README section "Try the trial".
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, parse, relative, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { acpEngine, type EngineDetails } from "../src/engine/acp.js";
+import { memoryCheck, permissionCheck, plantedCheck, TRIAL_FILE, type Check, type Run, type Setup } from "./trial-checks.js";
+
+const PRESETS: Record<string, string[]> = {
+  claude: ["npx", "-y", "@zed-industries/claude-agent-acp@0.23.1"],
+  codex: ["npx", "-y", "@zed-industries/codex-acp@0.16.0"],
+  gemini: ["gemini", "--acp"],
+};
+
+const USAGE = `Usage: npm run trial -- (--agent claude|codex|gemini | --command "<command and arguments>") [--cwd <folder>] [--json <file>]
+
+  --agent    Use a known engine. It must already be installed and signed in.
+  --command  Use any engine that speaks ACP on its standard input and output.
+  --cwd      The folder the engine works in. Default: a new empty folder in the system temp folder.
+  --json     Also write the full report to this file.
+
+Millhand never asks for the engine's sign-in. Sign in with its own app first.`;
+
+class UsageError extends Error {}
+
+/** Splits a command line into words. Understands '...' and "..." and backslash. It runs no shell. */
+function splitCommand(line: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let inWord = false;
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i]!;
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === "\\" && quote === '"' && i + 1 < line.length) word += line[++i];
+      else word += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      inWord = true;
+    } else if (c === "\\" && i + 1 < line.length) {
+      word += line[++i];
+      inWord = true;
+    } else if (/\s/.test(c)) {
+      if (inWord) words.push(word);
+      word = "";
+      inWord = false;
+    } else {
+      word += c;
+      inWord = true;
+    }
+  }
+  if (quote) throw new UsageError("The --command text has an open quote.");
+  if (inWord) words.push(word);
+  return words;
+}
+
+/** Refuses the home folder, a root, and any folder that holds the home folder. */
+function checkFolder(folder: string): void {
+  const home = homedir();
+  const inside = relative(folder, home);
+  const holdsHome = inside === "" || (!inside.startsWith("..") && !parse(inside).root);
+  if (folder === parse(folder).root || holdsHome) {
+    throw new UsageError(`Refusing to run in ${folder}. Give a folder you do not mind the engine changing, or leave --cwd out.`);
+  }
+}
+
+/** A short name for messages. Launchers like npx and node name their script or package, so read that instead. */
+function guessName(words: string[]): string {
+  const launchers = new Set(["npx", "pnpx", "bunx", "uvx", "node", "tsx", "deno"]);
+  const plain = words.filter((w) => !w.startsWith("-"));
+  const word = launchers.has(basename(words[0]!)) ? plain.at(-1)! : plain[0]!;
+  return basename(word).replace(/@[\d.]+[^/]*$/, "").replace(/\.[cm]?[jt]s$/, "") || "engine";
+}
+
+function parseCli(argv: string[]) {
+  const { values } = parseArgs({
+    args: argv,
+    options: { agent: { type: "string" }, command: { type: "string" }, cwd: { type: "string" }, json: { type: "string" }, help: { type: "boolean" } },
+    strict: true,
+  });
+  if (values.help) return null;
+  if (Boolean(values.agent) === Boolean(values.command)) throw new UsageError("Give exactly one of --agent and --command.");
+  let words: string[];
+  let name: string;
+  if (values.agent) {
+    const preset = PRESETS[values.agent];
+    if (!preset) throw new UsageError(`Unknown --agent "${values.agent}". Known: ${Object.keys(PRESETS).join(", ")}.`);
+    words = preset;
+    name = values.agent;
+  } else {
+    words = splitCommand(values.command!);
+    if (words.length === 0) throw new UsageError("The --command text is empty.");
+    name = guessName(words);
+  }
+  return { name, command: words[0]!, args: words.slice(1), cwd: values.cwd ? resolve(values.cwd) : null, json: values.json ?? null };
+}
+
+const ms = (n: number | null) => (n === null ? "none" : `${Math.round(n)} ms`);
+const quote = (text: string) => JSON.stringify(text.length > 300 ? `${text.slice(0, 300)}...` : text);
+
+function printRun(r: Run): string[] {
+  const head = `   ${r.label}: first word ${ms(r.ms_to_first_word)}, total ${ms(r.ms_total)}, ended ${r.stopped}`;
+  return [head, `     reply: ${quote(r.reply)}`, ...(r.error ? [`     error: ${r.error}`] : [])];
+}
+
+function printReport(o: { name: string; command: string[]; folder: string; details: EngineDetails; startupMs: number; checks: Check[] }): string {
+  const lines = ["Millhand trial", "", `Engine: ${o.name}${o.details.agent ? ` (${o.details.agent.name} ${o.details.agent.version})` : " (it gave no name or version)"}`, `Command: ${o.command.join(" ")}`, `Folder: ${o.folder}`, `Start-up: ${ms(o.startupMs)}. The first turn also opens the session, so its numbers include that.`];
+  const m = o.details.modes;
+  lines.push(m ? `Modes: now "${m.current}"; the engine offers ${m.available.map((a) => `"${a}"`).join(", ")}.` : "Modes: the engine named none.");
+  o.checks.forEach((c, i) => {
+    lines.push("", `${i + 1}. ${c.title}: ${c.verdict.toUpperCase()}`);
+    lines.push(...c.findings.map((f) => `   - ${f}`));
+    for (const r of c.runs) lines.push(...printRun(r));
+  });
+  lines.push("", "A check that fails is a finding, not a fault in the trial. The exit code is 0 whenever the trial ran.");
+  return lines.join("\n");
+}
+
+async function main(argv: string[]): Promise<number> {
+  let cli: ReturnType<typeof parseCli>;
+  try {
+    cli = parseCli(argv);
+  } catch (e) {
+    console.error(`${(e as Error).message}\n\n${USAGE}`);
+    return 2;
+  }
+  if (!cli) {
+    console.log(USAGE);
+    return 0;
+  }
+  const madeFolder = cli.cwd === null;
+  const folder = cli.cwd ?? mkdtempSync(join(tmpdir(), "millhand-trial-"));
+  let ours = false; // true once we know the trial file did not exist, so any later copy is the engine's
+  const engine = acpEngine({ name: cli.name, command: cli.command, args: cli.args, startTimeoutMs: 120_000 });
+  try {
+    checkFolder(folder);
+    if (!existsSync(folder)) throw new UsageError(`The folder does not exist: ${folder}`);
+    if (existsSync(join(folder, TRIAL_FILE))) throw new UsageError(`${join(folder, TRIAL_FILE)} already exists. Move it, or use another folder.`);
+    ours = true;
+
+    const startedAt = performance.now();
+    await engine.start();
+    const startupMs = performance.now() - startedAt;
+    const setup: Setup = { engine, cwd: folder, signal: () => AbortSignal.timeout(180_000) };
+
+    const checks: Check[] = [];
+    for (const check of [memoryCheck, plantedCheck, permissionCheck]) {
+      const result = await check(setup);
+      // If the very first turn cannot run, nothing can: that is a start-up problem.
+      if (checks.length === 0 && result.verdict === "error") throw new UsageError(result.findings.join(" "));
+      checks.push(result);
+    }
+    const report = { name: cli.name, command: [cli.command, ...cli.args], folder, details: engine.details(), startupMs, checks };
+    console.log(printReport(report));
+    if (cli.json) writeFileSync(cli.json, `${JSON.stringify({ ...report, startedAt: new Date().toISOString() }, null, 2)}\n`);
+    return 0;
+  } catch (e) {
+    console.error(`Could not run the trial: ${(e as Error).message}`);
+    return 2;
+  } finally {
+    await engine.close();
+    const file = join(folder, TRIAL_FILE);
+    if (ours && !madeFolder && existsSync(file)) rmSync(file);
+    if (madeFolder) rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (e) => {
+    console.error(e);
+    process.exit(2);
+  },
+);

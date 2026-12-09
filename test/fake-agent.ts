@@ -15,6 +15,7 @@
 //   weird                   send an update kind no client knows, then reply "weird done"
 //
 // FAKE_AGENT=auth demands sign-in on session/new. FAKE_AGENT=hang never answers initialize.
+// FAKE_AGENT=nofuss writes the requested file without asking.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -92,7 +93,7 @@ const app = agent({ name: "fake-agent" })
       if (outcome === "cancelled") return { stopReason: "cancelled" };
     } else if (creating) {
       const file = creating[1]!;
-      const outcome = await askPermission(client, session.id, `Write ${file}`, "ask");
+      const outcome = mode === "nofuss" ? "allowed:none" : await askPermission(client, session.id, `Write ${file}`, "ask");
       if (outcome.startsWith("allowed")) writeFileSync(join(session.cwd, file), "hello\n");
       await send(outcome);
     } else if (event === "slow") {
