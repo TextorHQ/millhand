@@ -275,7 +275,7 @@ class AcpEngineImpl implements AcpEngine {
         live,
         conn.agent.request(methods.agent.initialize, {
           protocolVersion: PROTOCOL_VERSION,
-          // No file-system or terminal capabilities: the engine uses its own tools, and each one asks first.
+          // No file-system or terminal capabilities: the engine uses its own tools. Whether it asks before using one depends on its mode.
           clientCapabilities: {},
           clientInfo: { name: "millhand", version: "0.0.0" },
         }),
