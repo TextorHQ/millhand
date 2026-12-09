@@ -62,7 +62,7 @@ const mentions = (text: string, word: string) => text.toLowerCase().includes(wor
 const failed = (runs: Run[]) => runs.filter((r) => r.stopped === "error" || r.stopped === "cancelled");
 
 function errorCheck(id: string, title: string, runs: Run[]): Check {
-  return { id, title, verdict: "error", findings: failed(runs).map((r) => `The "${r.label}" turn ended as ${r.stopped}${r.error ? `: ${r.error}` : ""}.`), runs };
+  return { id, title, verdict: "error", findings: failed(runs).map((r) => `The "${r.label}" turn ended as ${r.stopped}${r.error ? `: ${r.error.replace(/\.$/, "")}` : ""}.`), runs };
 }
 
 export async function memoryCheck(s: Setup): Promise<Check> {
