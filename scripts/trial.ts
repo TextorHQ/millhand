@@ -105,7 +105,7 @@ function printRun(r: Run): string[] {
 }
 
 function printReport(o: { name: string; command: string[]; folder: string; details: EngineDetails; startupMs: number; checks: Check[] }): string {
-  const lines = ["Millhand trial", "", `Engine: ${o.name}${o.details.agent ? ` (${o.details.agent.name} ${o.details.agent.version})` : " (it gave no name or version)"}`, `Command: ${o.command.join(" ")}`, `Folder: ${o.folder}`, `Start-up: ${ms(o.startupMs)}. The first turn also opens the session, so its numbers include that.`];
+  const lines = ["Millhand trial", "", `Engine: ${o.name}${o.details.agent ? ` (${o.details.agent.name} ${o.details.agent.version})` : " (it gave no name or version)"}`, `Command: ${o.command.join(" ")}`, `Folder: ${o.folder}`, `Start-up: ${ms(o.startupMs)}. Each turn opens its own session, so every first-word time includes that.`];
   const m = o.details.modes;
   lines.push(m ? `Modes: now "${m.current}"; the engine offers ${m.available.map((a) => `"${a}"`).join(", ")}.` : "Modes: the engine named none.");
   o.checks.forEach((c, i) => {
