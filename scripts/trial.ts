@@ -1,5 +1,5 @@
 // Runs three checks against a real engine. See the README section "Try the trial".
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, parse, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -19,7 +19,7 @@ const USAGE = `Usage: npm run trial -- (--agent claude|codex|gemini | --command 
 
   --agent    Use a known engine. It must already be installed and signed in.
   --command  Use any engine that speaks ACP on its standard input and output.
-  --cwd      The folder the engine works in. Default: a new empty folder in the system temp folder.
+  --cwd      The folder the engine works in. It must be empty. Default: a new empty folder in the system temp folder.
   --json     Also write the full report to this file.
 
 Millhand never asks for the engine's sign-in. Sign in with its own app first.`;
@@ -141,7 +141,8 @@ async function main(argv: string[]): Promise<number> {
   try {
     checkFolder(folder);
     if (!existsSync(folder)) throw new UsageError(`The folder does not exist: ${folder}`);
-    if (existsSync(join(folder, TRIAL_FILE))) throw new UsageError(`${join(folder, TRIAL_FILE)} already exists. Move it, or use another folder.`);
+    // The engine reads its folder. Anything already there, such as an earlier report, can answer a check for it.
+    if (readdirSync(folder).length > 0) throw new UsageError(`The folder is not empty: ${folder}. The engine can read what is in it, which spoils the checks. Give an empty folder, or leave --cwd out.`);
     ours = true;
 
     const startedAt = performance.now();
