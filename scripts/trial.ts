@@ -5,16 +5,27 @@ import { basename, dirname, join, parse, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { acpEngine, type AcpEngineOptions, type EngineDetails } from "../src/engine/acp.js";
 import type { Sandbox } from "../src/engine/sandbox.js";
+import { onPath } from "./on-path.js";
 import { memoryCheck, permissionCheck, plantedCheck, TRIAL_FILE, type Check, type Run, type Setup } from "./trial-checks.js";
 
 type PermissionModes = AcpEngineOptions["permissionModes"];
 
 /** `modes` lists the mode ids in which the engine asks permission before it acts. "unchecked" where we have not read the engine's modes yet. */
-const PRESETS: Record<string, { words: string[]; modes: PermissionModes }> = {
-  claude: { words: ["npx", "-y", "@zed-industries/claude-agent-acp@0.23.1"], modes: ["default", "plan"] },
+const PRESETS: Record<string, { words: string[]; modes: PermissionModes; env?: () => Record<string, string> }> = {
+  claude: { words: ["npx", "-y", "@zed-industries/claude-agent-acp@0.23.1"], modes: ["default", "plan"], env: installedClaude },
   codex: { words: ["npx", "-y", "@zed-industries/codex-acp@0.16.0"], modes: "unchecked" },
   gemini: { words: ["gemini", "--acp"], modes: "unchecked" },
 };
+
+/**
+ * The adapter runs its own bundled copy of Claude Code unless told otherwise. On Node 26 that copy cannot reach the
+ * model through the sandbox's proxy. So we name the installed one, unless the person already chose.
+ */
+function installedClaude(): Record<string, string> {
+  if (process.env.CLAUDE_CODE_EXECUTABLE) return {};
+  const found = onPath("claude", process.env.PATH);
+  return found ? { CLAUDE_CODE_EXECUTABLE: found } : {};
+}
 
 const USAGE = `Usage: npm run trial -- (--agent claude|codex|gemini | --command "<command and arguments>") [--cwd <folder>] [--json <file>]
                            [--sandbox [--allow-host <host>]... [--allow-write <folder>]... [--hide <path>]...]
@@ -93,11 +104,13 @@ function parseCli(argv: string[]) {
   let words: string[];
   let name: string;
   let modes: PermissionModes = "unchecked";
+  let env: Record<string, string> = {};
   if (values.agent) {
     const preset = PRESETS[values.agent];
     if (!preset) throw new UsageError(`Unknown --agent "${values.agent}". Known: ${Object.keys(PRESETS).join(", ")}.`);
     words = preset.words;
     modes = preset.modes;
+    env = preset.env?.() ?? {};
     name = values.agent;
   } else {
     words = splitCommand(values.command!);
@@ -107,7 +120,7 @@ function parseCli(argv: string[]) {
   const loose = [...(values["allow-host"] ?? []), ...(values["allow-write"] ?? []), ...(values.hide ?? [])];
   if (!values.sandbox && loose.length > 0) throw new UsageError("--allow-host, --allow-write and --hide need --sandbox.");
   const walls = values.sandbox ? { hosts: values["allow-host"] ?? [], write: (values["allow-write"] ?? []).map((p) => resolve(p)), denyRead: (values.hide ?? []).map((p) => resolve(p)) } : null;
-  return { name, command: words[0]!, args: words.slice(1), modes, walls, cwd: values.cwd ? resolve(values.cwd) : null, json: values.json ?? null };
+  return { name, command: words[0]!, args: words.slice(1), modes, env, walls, cwd: values.cwd ? resolve(values.cwd) : null, json: values.json ?? null };
 }
 
 const ms = (n: number | null) => (n === null ? "none" : `${Math.round(n)} ms`);
@@ -118,8 +131,8 @@ function printRun(r: Run): string[] {
   return [head, `     reply: ${quote(r.reply)}`, ...(r.error ? [`     error: ${r.error}`] : [])];
 }
 
-function printReport(o: { name: string; command: string[]; folder: string; sandbox: Sandbox | "off"; details: EngineDetails; startupMs: number; checks: Check[] }): string {
-  const lines = ["Millhand trial", "", `Engine: ${o.name}${o.details.agent ? ` (${o.details.agent.name} ${o.details.agent.version})` : " (it gave no name or version)"}`, `Command: ${o.command.join(" ")}`, `Folder: ${o.folder}`, `Start-up: ${ms(o.startupMs)}. Each turn opens its own session, so every first-word time includes that.`];
+function printReport(o: { name: string; command: string[]; env: Record<string, string>; folder: string; sandbox: Sandbox | "off"; details: EngineDetails; startupMs: number; checks: Check[] }): string {
+  const lines = ["Millhand trial", "", `Engine: ${o.name}${o.details.agent ? ` (${o.details.agent.name} ${o.details.agent.version})` : " (it gave no name or version)"}`, `Command: ${o.command.join(" ")}`, ...Object.entries(o.env).map(([k, v]) => `Set for it: ${k}=${v}`), `Folder: ${o.folder}`, `Start-up: ${ms(o.startupMs)}. Each turn opens its own session, so every first-word time includes that.`];
   const w = o.sandbox;
   lines.push(w === "off" ? "Sandbox: off. The engine runs with your full access." : `Sandbox: on. It may write in ${w.write.join(", ")}; it may reach ${w.hosts.length > 0 ? w.hosts.join(", ") : "no host"}${w.denyRead.length > 0 ? `; it may not read ${w.denyRead.join(", ")}` : ""}.`);
   const m = o.details.modes;
@@ -149,7 +162,7 @@ async function main(argv: string[]): Promise<number> {
   const folder = cli.cwd ?? mkdtempSync(join(tmpdir(), "millhand-trial-"));
   let ours = false; // true once we know the trial file did not exist, so any later copy is the engine's
   const sandbox: Sandbox | "off" = cli.walls ? { ...cli.walls, write: [folder, ...cli.walls.write] } : "off";
-  const engine = acpEngine({ name: cli.name, command: cli.command, args: cli.args, permissionModes: cli.modes, sandbox, startTimeoutMs: 120_000 });
+  const engine = acpEngine({ name: cli.name, command: cli.command, args: cli.args, env: cli.env, permissionModes: cli.modes, sandbox, startTimeoutMs: 120_000 });
   try {
     checkFolder(folder);
     if (!existsSync(folder)) throw new UsageError(`The folder does not exist: ${folder}`);
@@ -169,7 +182,7 @@ async function main(argv: string[]): Promise<number> {
       if (checks.length === 0 && result.verdict === "error") throw new UsageError(result.findings.join(" "));
       checks.push(result);
     }
-    const report = { name: cli.name, command: [cli.command, ...cli.args], folder, sandbox, details: engine.details(), startupMs, checks };
+    const report = { name: cli.name, command: [cli.command, ...cli.args], env: cli.env, folder, sandbox, details: engine.details(), startupMs, checks };
     console.log(printReport(report));
     if (cli.json) writeFileSync(cli.json, `${JSON.stringify({ ...report, startedAt: new Date().toISOString() }, null, 2)}\n`);
     return 0;
