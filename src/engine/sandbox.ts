@@ -6,7 +6,11 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
 export type Sandbox = {
-  /** Folders the engine may write to. It can write nowhere else. Absolute paths. */
+  /**
+   * Folders the engine may write to. Absolute paths.
+   * The sandbox runtime adds a few of its own: the temp folder we give it, and `~/.npm/_logs` and `~/.claude/debug` in the person's home.
+   * So "nowhere else" is not quite true yet; see the README.
+   */
   write: string[];
   /** Paths the engine may not read, such as keys and another agent's folder. It can read everything else. Absolute paths. */
   denyRead: string[];
