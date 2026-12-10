@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPrompt, PRIMING_HEADER } from "../src/engine/prompt.js";
+import { buildPrompt, PRIMING_HEADER, limitNote } from "../src/engine/prompt.js";
 
 const priming = { standing: "<memories layer=\"standing\">S</memories>", cued: "<memories layer=\"cued\">C</memories>", recent: "<memories layer=\"recent\">R</memories>" };
 
@@ -29,6 +29,15 @@ describe("buildPrompt", () => {
 
   it("sends only the event when every layer is empty", () => {
     expect(buildPrompt({ standing: "", cued: "", recent: "" }, "Just this")).toEqual([{ type: "text", text: "Just this" }]);
+  });
+
+  it("states the time limit between the priming and the event", () => {
+    const blocks = buildPrompt(priming, "e", 600_000);
+    expect(blocks.map((b) => b.text)).toEqual([blocks[0]!.text, limitNote(600_000), "e"]);
+    expect(limitNote(600_000)).toContain("about 10 minutes");
+    expect(limitNote(60_000)).toContain("about 1 minute.");
+    expect(limitNote(20_000)).toContain("about 20 seconds");
+    expect(buildPrompt(priming, "e")).toHaveLength(2);
   });
 
   it("keeps the event alone and last, byte for byte, even when it looks like memory", () => {
