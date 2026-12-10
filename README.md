@@ -61,7 +61,21 @@ Both loosen a system-wide guard, so read what they do before you run them.
 npm run trial -- --agent claude --sandbox --allow-host api.anthropic.com
 ```
 
-The hosts and folders each engine needs for its own sign-in are not mapped yet. Without `--sandbox` the report says the sandbox is off.
+Without `--sandbox` the report says the sandbox is off.
+
+### Claude Code in the sandbox
+
+Claude Code's ACP adapter (0.23.1) runs its own bundled copy of Claude Code, not the one you installed. On Node 26 that copy cannot reach the model through the sandbox's proxy: every call fails with `UND_ERR_INVALID_ARG`, and the retries look like a hang. Point the adapter at your installed Claude Code and it works:
+
+```sh
+CLAUDE_CODE_EXECUTABLE="$(command -v claude)" npm run trial -- --agent claude --sandbox \
+  --allow-host api.anthropic.com --allow-host claude.ai --allow-host claude.com --allow-host platform.claude.com \
+  --allow-host registry.npmjs.org --allow-write ~/.npm --allow-write ~/.claude
+```
+
+This ran on macOS 27 with Claude Code 2.1.340. Give `--allow-write` the folder your sign-in lives in if it is not `~/.claude`. The last two hosts and `~/.npm` are there only because `npx` fetches the adapter; install the adapter yourself and they can go. This list is one that works, not yet the smallest one. Other engines' needs are not mapped yet.
+
+With the installed Claude Code the trial's first check can fail for a reason that has nothing to do with the sandbox: the turn without priming may find the code word in the record of the turn with it.
 
 ## One turn
 
