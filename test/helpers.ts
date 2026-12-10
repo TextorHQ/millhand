@@ -24,7 +24,7 @@ afterEach(async () => {
 
 /** A fake-agent engine that the test closes for you. */
 export function fakeEngine(extra: Partial<AcpEngineOptions> = {}): AcpEngine {
-  const engine = acpEngine({ name: "fake", ...FAKE_AGENT_COMMAND, permissionModes: ["ask"], startTimeoutMs: 15_000, ...extra });
+  const engine = acpEngine({ name: "fake", ...FAKE_AGENT_COMMAND, permissionModes: ["ask"], sandbox: "off", startTimeoutMs: 15_000, ...extra });
   toClose.push(engine);
   return engine;
 }

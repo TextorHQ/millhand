@@ -14,6 +14,14 @@ jobs:
         with:
           node-version: 26.14.0
           cache: npm
+      # The sandbox tests need bubblewrap, socat and ripgrep, and Ubuntu 24.04 stops plain users from making the namespaces bubblewrap uses.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Ubuntu also ships an AppArmor profile that takes capabilities from what bubblewrap starts. The sandbox's second layer needs them.
+          if [ -e /etc/apparmor.d/bwrap-userns-restrict ]; then sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; fi
+          sudo aa-status | grep -i bwrap || true
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

@@ -6,6 +6,7 @@ import type { ClientConnection } from "@agentclientprotocol/sdk";
 import { toMcpServer, toStopped } from "./acp-map.js";
 import type { Engine, TurnHooks, TurnInput, TurnResult } from "./engine.js";
 import { buildPrompt } from "./prompt.js";
+import { sandboxed, type Sandbox } from "./sandbox.js";
 import { TurnRun } from "./turn-run.js";
 
 export type AcpEngineOptions = {
@@ -20,6 +21,11 @@ export type AcpEngineOptions = {
    * "unchecked" is for an engine that has no modes: nothing is checked, so only its own permission requests protect the person.
    */
   permissionModes: readonly string[] | "unchecked";
+  /**
+   * The walls around the engine process: where it may write, what it may not read, which hosts it may reach.
+   * "off" runs it with the person's full access, so only its permission requests protect them. Say so wherever a person can see it.
+   */
+  sandbox: Sandbox | "off";
   /** How long to wait for the process to answer `initialize`, and for a session to open. Default 60 000. */
   startTimeoutMs?: number;
   /** After a cancel, how long to wait for the engine to stop before closing it. Default 5 000. */
@@ -319,8 +325,10 @@ class AcpEngineImpl implements AcpEngine {
   }
 
   private async launch(): Promise<Live> {
-    const { command, args, env } = this.options;
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
+    const { env, sandbox } = this.options;
+    const wrapped = sandbox === "off" ? null : sandboxed(this.options.command, this.options.args, sandbox);
+    const { command, args } = wrapped ?? this.options;
+    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env, ...wrapped?.env } });
 
     let stderrTail = "";
     child.stderr.setEncoding("utf8");
@@ -333,6 +341,7 @@ class AcpEngineImpl implements AcpEngine {
       child.once("error", (error) => resolve({ kind: "spawn-error", error }));
       child.once("close", (code, signal) => resolve({ kind: "exit", code, signal }));
     });
+    void exited.then(() => wrapped?.cleanup());
 
     const conn = client({ name: "millhand" })
       .onRequest(methods.client.session.requestPermission, async ({ params }) => {

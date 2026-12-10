@@ -36,6 +36,33 @@ The engine must already be installed and signed in. Millhand never asks for that
 
 The first run of `claude` or `codex` downloads a small adapter with npx, which can take a minute. Each check calls the engine a few times, so it uses your plan with that tool.
 
+## The sandbox
+
+The engine runs inside walls the operating system holds: Seatbelt on macOS, bubblewrap on Linux. Millhand uses Anthropic's [sandbox runtime](https://github.com/anthropic-experimental/sandbox-runtime) for this. The whole engine process goes inside, so its file tools, its shell and the tool servers it starts are all held.
+
+- It may write only in the folders it is given, and in a temp folder of its own.
+- It may not read the paths it is told to keep out of.
+- It may reach only the hosts on its list. Every other connection is refused.
+
+Inside the walls an agent can work without asking. What crosses them still waits for you.
+
+On Linux, install `bubblewrap`, `socat` and `ripgrep`. On macOS, install `ripgrep`. Recent Ubuntu releases hold bubblewrap back in two ways, and the sandbox will not start until both are lifted:
+
+```sh
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+```
+
+Both loosen a system-wide guard, so read what they do before you run them.
+
+ Windows support in the sandbox runtime is alpha, and Millhand has not been tried on it. Try the walls with the trial:
+
+```sh
+npm run trial -- --agent claude --sandbox --allow-host api.anthropic.com
+```
+
+The hosts and folders each engine needs for its own sign-in are not mapped yet. Without `--sandbox` the report says the sandbox is off.
+
 ## One turn
 
 1. Something arrives: a message, a routine, an event.

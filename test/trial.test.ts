@@ -93,6 +93,15 @@ describe("trial start-up and usage errors exit 2", () => {
     expect(err).toContain(message);
   }, 30_000);
 
+  it.skipIf(process.platform === "win32")("runs the checks inside the sandbox when asked, and says so", async () => {
+    const { code, out, err } = await trial(["--command", fakeCommand, "--sandbox"]);
+    expect(err).toBe("");
+    expect(code).toBe(0);
+    expect(out).toContain("Sandbox: on. It may write in ");
+    expect(out).toContain("it may reach no host.");
+    expect(out).toContain("3. The engine's permission requests reach us, and our decision is obeyed: PASS");
+  }, 60_000);
+
   it("tells the person to sign in when the engine wants it", async () => {
     const { code, err } = await trial(["--command", fakeCommand], { FAKE_AGENT: "auth" });
     expect(code).toBe(2);

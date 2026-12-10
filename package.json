@@ -2,11 +2,11 @@
   "name": "@textorhq/millhand",
   "version": "0.0.0",
   "private": true,
-  "description": "A hand that remembers, and you can see what it remembers.",
+  "description": "An agent that remembers, and you can see what it remembers.",
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -14,7 +14,8 @@
     "trial": "tsx scripts/trial.ts"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "2.13.2"
+    "@agentclientprotocol/sdk": "2.13.2",
+    "@anthropic-ai/sandbox-runtime": "0.0.83"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
