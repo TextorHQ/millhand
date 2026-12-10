@@ -65,10 +65,10 @@ Without `--sandbox` the report says the sandbox is off.
 
 ### Claude Code in the sandbox
 
-Claude Code's ACP adapter (0.23.1) runs its own bundled copy of Claude Code, not the one you installed. On Node 26 that copy cannot reach the model through the sandbox's proxy: every call fails with `UND_ERR_INVALID_ARG`, and the retries look like a hang. Point the adapter at your installed Claude Code and it works:
+Claude Code's ACP adapter (0.23.1) runs its own bundled copy of Claude Code, not the one you installed. On Node 26 that copy cannot reach the model through the sandbox's proxy: every call fails with `UND_ERR_INVALID_ARG`, and the retries look like a hang. So `--agent claude` points the adapter at the `claude` on your path, by setting `CLAUDE_CODE_EXECUTABLE` unless you have set it. The report says when it did. With `--command` you set it yourself.
 
 ```sh
-CLAUDE_CODE_EXECUTABLE="$(command -v claude)" npm run trial -- --agent claude --sandbox \
+npm run trial -- --agent claude --sandbox \
   --allow-host api.anthropic.com --allow-host claude.ai --allow-host claude.com --allow-host platform.claude.com \
   --allow-host registry.npmjs.org --allow-write ~/.npm --allow-write ~/.claude
 ```
