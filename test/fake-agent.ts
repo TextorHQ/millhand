@@ -16,14 +16,18 @@
 //   weird                   send an update kind no client knows, then reply "weird done"
 //
 // FAKE_AGENT=auth demands sign-in on session/new. FAKE_AGENT=hang never answers initialize.
+//   switch-mode             change to the mode "free" in the middle of the turn, then go on like "slow"
+//
 // FAKE_AGENT=nofuss writes the requested file without asking.
+// FAKE_AGENT=free opens sessions in the mode "free". FAKE_AGENT=stuck does too, and refuses to leave it.
+// FAKE_AGENT=only-free offers no other mode. FAKE_AGENT=nomodes names no modes at all.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { agent, methods, ndJsonStream, RequestError } from "@agentclientprotocol/sdk";
 import type { AgentContext, McpServer, PermissionOption, PermissionOptionKind } from "@agentclientprotocol/sdk";
 
-type Session = { id: string; cwd: string; mcpServers: McpServer[]; cancelled: boolean; heard: string[] };
+type Session = { id: string; cwd: string; mcpServers: McpServer[]; cancelled: boolean; heard: string[]; modeId: string };
 
 const mode = process.env.FAKE_AGENT ?? "";
 const sessions = new Map<string, Session>();
@@ -69,9 +73,18 @@ const app = agent({ name: "fake-agent" })
   .onRequest(methods.agent.session.new, ({ params }) => {
     if (mode === "auth") throw RequestError.authRequired();
     created += 1;
-    const session: Session = { id: `fake-session-${created}`, cwd: params.cwd, mcpServers: params.mcpServers, cancelled: false, heard: [] };
+    const session: Session = { id: `fake-session-${created}`, cwd: params.cwd, mcpServers: params.mcpServers, cancelled: false, heard: [], modeId: ["free", "stuck", "only-free"].includes(mode) ? "free" : "ask" };
     sessions.set(session.id, session);
-    return { sessionId: session.id, modes: { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask first" }, { id: "free", name: "Free" }] } };
+    if (mode === "nomodes") return { sessionId: session.id };
+    const free = { id: "free", name: "Free" };
+    return { sessionId: session.id, modes: { currentModeId: session.modeId, availableModes: mode === "only-free" ? [free] : [{ id: "ask", name: "Ask first" }, free] } };
+  })
+  .onRequest(methods.agent.session.setMode, ({ params }) => {
+    const session = sessions.get(params.sessionId);
+    if (!session) throw RequestError.sessionNotFound(params.sessionId);
+    if (mode === "stuck") throw RequestError.internalError(undefined, "the mode is locked");
+    session.modeId = params.modeId;
+    return {};
   })
   .onNotification(methods.agent.session.cancel, ({ params }) => {
     const session = sessions.get(params.sessionId);
@@ -102,7 +115,13 @@ const app = agent({ name: "fake-agent" })
       await send(outcome);
     } else if (recalling) {
       await send(before.includes(recalling[1]!) ? "yes" : "no");
-    } else if (event === "slow") {
+    } else if (event === "report-mode") {
+      await send(session.modeId);
+    } else if (event === "slow" || event === "switch-mode") {
+      if (event === "switch-mode") {
+        session.modeId = "free";
+        await client.notify(methods.client.session.update, { sessionId: session.id, update: { sessionUpdate: "current_mode_update", currentModeId: "free" } });
+      }
       await sleep(150);
       for (let i = 1; i <= 40; i += 1) {
         if (session.cancelled) return { stopReason: "cancelled" };

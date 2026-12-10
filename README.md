@@ -30,6 +30,8 @@ npm run trial -- --agent gemini
 npm run trial -- --command "<command and arguments>" --json report.json
 ```
 
+An engine has modes, and some act without permission. Millhand keeps each session in a mode that asks first: it moves a session that opens in another, and stops a turn if the engine leaves. For Claude those modes are Default and Plan. The modes of Codex and Gemini are not read yet, so the trial does not check them.
+
 The engine must already be installed and signed in. Millhand never asks for that sign-in and never sees it: if the engine wants one, the trial stops and tells you to sign in with its own app first. The trial works in a new empty folder, and refuses your home folder or a root. It prints a plain report and exits 0 whenever it ran, whatever it found. It exits 2 if it could not start.
 
 The first run of `claude` or `codex` downloads a small adapter with npx, which can take a minute. Each check calls the engine a few times, so it uses your plan with that tool.

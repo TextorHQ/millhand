@@ -3,13 +3,16 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, parse, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { acpEngine, type EngineDetails } from "../src/engine/acp.js";
+import { acpEngine, type AcpEngineOptions, type EngineDetails } from "../src/engine/acp.js";
 import { memoryCheck, permissionCheck, plantedCheck, TRIAL_FILE, type Check, type Run, type Setup } from "./trial-checks.js";
 
-const PRESETS: Record<string, string[]> = {
-  claude: ["npx", "-y", "@zed-industries/claude-agent-acp@0.23.1"],
-  codex: ["npx", "-y", "@zed-industries/codex-acp@0.16.0"],
-  gemini: ["gemini", "--acp"],
+type PermissionModes = AcpEngineOptions["permissionModes"];
+
+/** `modes` lists the mode ids in which the engine asks permission before it acts. "unchecked" where we have not read the engine's modes yet. */
+const PRESETS: Record<string, { words: string[]; modes: PermissionModes }> = {
+  claude: { words: ["npx", "-y", "@zed-industries/claude-agent-acp@0.23.1"], modes: ["default", "plan"] },
+  codex: { words: ["npx", "-y", "@zed-industries/codex-acp@0.16.0"], modes: "unchecked" },
+  gemini: { words: ["gemini", "--acp"], modes: "unchecked" },
 };
 
 const USAGE = `Usage: npm run trial -- (--agent claude|codex|gemini | --command "<command and arguments>") [--cwd <folder>] [--json <file>]
@@ -83,17 +86,19 @@ function parseCli(argv: string[]) {
   if (Boolean(values.agent) === Boolean(values.command)) throw new UsageError("Give exactly one of --agent and --command.");
   let words: string[];
   let name: string;
+  let modes: PermissionModes = "unchecked";
   if (values.agent) {
     const preset = PRESETS[values.agent];
     if (!preset) throw new UsageError(`Unknown --agent "${values.agent}". Known: ${Object.keys(PRESETS).join(", ")}.`);
-    words = preset;
+    words = preset.words;
+    modes = preset.modes;
     name = values.agent;
   } else {
     words = splitCommand(values.command!);
     if (words.length === 0) throw new UsageError("The --command text is empty.");
     name = guessName(words);
   }
-  return { name, command: words[0]!, args: words.slice(1), cwd: values.cwd ? resolve(values.cwd) : null, json: values.json ?? null };
+  return { name, command: words[0]!, args: words.slice(1), modes, cwd: values.cwd ? resolve(values.cwd) : null, json: values.json ?? null };
 }
 
 const ms = (n: number | null) => (n === null ? "none" : `${Math.round(n)} ms`);
@@ -132,7 +137,7 @@ async function main(argv: string[]): Promise<number> {
   const madeFolder = cli.cwd === null;
   const folder = cli.cwd ?? mkdtempSync(join(tmpdir(), "millhand-trial-"));
   let ours = false; // true once we know the trial file did not exist, so any later copy is the engine's
-  const engine = acpEngine({ name: cli.name, command: cli.command, args: cli.args, startTimeoutMs: 120_000 });
+  const engine = acpEngine({ name: cli.name, command: cli.command, args: cli.args, permissionModes: cli.modes, startTimeoutMs: 120_000 });
   try {
     checkFolder(folder);
     if (!existsSync(folder)) throw new UsageError(`The folder does not exist: ${folder}`);
