@@ -14,6 +14,12 @@ export type AcpEngineOptions = {
   command: string;
   args: string[];
   env?: Record<string, string>;
+  /**
+   * The ids of the engine's modes in which it asks permission before it acts, best first.
+   * A session in any other mode is moved to the first of these the engine offers, or the turn fails.
+   * "unchecked" is for an engine that has no modes: nothing is checked, so only its own permission requests protect the person.
+   */
+  permissionModes: readonly string[] | "unchecked";
   /** How long to wait for the process to answer `initialize`, and for a session to open. Default 60 000. */
   startTimeoutMs?: number;
   /** After a cancel, how long to wait for the engine to stop before closing it. Default 5 000. */
@@ -53,17 +59,22 @@ type Live = {
   agent: EngineDetails["agent"];
 };
 
-type Session = { id: string; key: string; modes: EngineDetails["modes"] };
+type Mode = { id: string; name: string };
+type Session = { id: string; key: string; modes: { current: string; available: Mode[] } | null };
 
 type State =
   | { kind: "idle" }
   | { kind: "starting"; live: Promise<Live> }
   | { kind: "ready"; live: Live; session: Session | null }
-  | { kind: "turn"; live: Live; session: Session | null; run: TurnRun }
+  | { kind: "turn"; live: Live; session: Session | null; run: TurnRun; breach: (reason: string) => void }
   | { kind: "closed" }
   | { kind: "failed"; reason: string };
 
 const AUTH_REQUIRED = -32000;
+
+function nameOf(modes: { current: string; available: Mode[] }): string {
+  return modes.available.find((m) => m.id === modes.current)?.name ?? modes.current;
+}
 
 export function acpEngine(options: AcpEngineOptions): AcpEngine {
   return new AcpEngineImpl(options);
@@ -86,7 +97,8 @@ class AcpEngineImpl implements AcpEngine {
   }
 
   details(): EngineDetails {
-    return { agent: this.lastAgent, modes: this.lastSession?.modes ?? null };
+    const modes = this.lastSession?.modes;
+    return { agent: this.lastAgent, modes: modes ? { current: modes.current, available: modes.available.map((m) => m.name) } : null };
   }
 
   async start(): Promise<EngineDetails> {
@@ -144,7 +156,13 @@ class AcpEngineImpl implements AcpEngine {
     const s = this.state;
     if (s.kind !== "ready") return run.result("error", s.kind === "turn" ? "A turn is already running on this engine." : "The engine is not ready.");
     const { live } = s;
-    this.state = { kind: "turn", live, session: s.session, run };
+    // Set when the engine leaves the modes we allow in the middle of a turn. The turn is stopped and reported as an error.
+    let breached: string | null = null;
+    const breach = (reason: string) => {
+      breached ??= reason;
+      cancel();
+    };
+    this.state = { kind: "turn", live, session: s.session, run, breach };
 
     let graceTimer: NodeJS.Timeout | undefined;
     let graceOver!: () => void;
@@ -161,7 +179,8 @@ class AcpEngineImpl implements AcpEngine {
     try {
       const session = await this.openSession(live, s.session, input);
       run.sessionId = session.id;
-      this.state = { kind: "turn", live, session, run };
+      this.state = { kind: "turn", live, session, run, breach };
+      await this.holdMode(live, session);
       if (run.cancelling) {
         this.backToReady(live, session);
         return run.result("cancelled");
@@ -174,15 +193,16 @@ class AcpEngineImpl implements AcpEngine {
 
       if (outcome.tag === "grace") {
         await this.fail(live, "The engine did not stop when asked, so I closed it.");
-        return run.result("cancelled");
+        return breached ? run.result("error", breached) : run.result("cancelled");
       }
       this.backToReady(live, session);
-      return run.result(outcome.stop);
+      return breached ? run.result("error", breached) : run.result(outcome.stop);
     } catch (e) {
       if (this.isClosed()) return run.result("cancelled");
       const { message, fatal } = explain(e, this.name);
       if (fatal) await this.fail(live, message);
       else this.backToReady(live, this.sessionOf(this.state));
+      if (breached) return run.result("error", breached);
       // After a cancel, an error from the engine is how some engines say "stopped".
       return run.cancelling && !fatal ? run.result("cancelled") : run.result("error", message);
     } finally {
@@ -227,8 +247,7 @@ class AcpEngineImpl implements AcpEngine {
 
   private async openSession(live: Live, current: Session | null, input: TurnInput): Promise<Session> {
     const key = JSON.stringify([input.thread, input.cwd, input.tools ?? []]);
-    if (current?.key === key) return current;
-    const known = this.sessions.get(key);
+    const known = current?.key === key ? current : this.sessions.get(key);
     if (known) {
       this.lastSession = known;
       return known;
@@ -242,11 +261,48 @@ class AcpEngineImpl implements AcpEngine {
     const session: Session = {
       id: res.sessionId,
       key,
-      modes: res.modes ? { current: res.modes.currentModeId, available: res.modes.availableModes.map((m) => m.name) } : null,
+      modes: res.modes ? { current: res.modes.currentModeId, available: res.modes.availableModes.map((m) => ({ id: m.id, name: m.name })) } : null,
     };
     this.sessions.set(key, session);
     this.lastSession = session;
     return session;
+  }
+
+  private allows(modeId: string): boolean {
+    return this.options.permissionModes === "unchecked" || this.options.permissionModes.includes(modeId);
+  }
+
+  /** Before every prompt: the session must be in a mode that asks permission. Moves it there, or throws. */
+  private async holdMode(live: Live, session: Session): Promise<void> {
+    const allowed = this.options.permissionModes;
+    if (allowed === "unchecked") return;
+    const modes = session.modes;
+    if (!modes) throw new EngineError(`${this.name} did not say which mode it is in, so I cannot tell whether it asks permission before it acts.`, false);
+    if (allowed.includes(modes.current)) return;
+    const from = nameOf(modes);
+    const target = allowed.find((id) => modes.available.some((m) => m.id === id));
+    if (target === undefined) throw new EngineError(`${this.name} is in the mode "${from}" and offers none that asks permission before it acts.`, false);
+    try {
+      await this.guard(live, live.conn.agent.request(methods.agent.session.setMode, { sessionId: session.id, modeId: target }), {
+        ms: this.startTimeoutMs,
+        message: `${this.name} did not change its mode within ${this.startTimeoutMs / 1000} seconds.`,
+      });
+    } catch (e) {
+      const { message, fatal } = explain(e, this.name);
+      throw new EngineError(`${this.name} is in the mode "${from}", which acts without permission, and would not leave it. ${message}`, fatal);
+    }
+    modes.current = target;
+  }
+
+  /** The engine says a session changed mode. Remember it; if a turn is running there and the mode acts without permission, stop the turn. */
+  private modeChanged(sessionId: string, modeId: string): void {
+    const session = [...this.sessions.values()].find((x) => x.id === sessionId);
+    if (!session?.modes) return;
+    session.modes.current = modeId;
+    const s = this.state;
+    if (s.kind === "turn" && s.run.sessionId === sessionId && !this.allows(modeId)) {
+      s.breach(`${this.name} changed to the mode "${nameOf(session.modes)}", which acts without permission, so I stopped the turn.`);
+    }
   }
 
   private async launch(): Promise<Live> {
@@ -273,6 +329,7 @@ class AcpEngineImpl implements AcpEngine {
       })
       .onNotification(methods.client.session.update, ({ params }) => {
         const s = this.state;
+        if (params.update.sessionUpdate === "current_mode_update") this.modeChanged(params.sessionId, params.update.currentModeId);
         if (s.kind === "turn" && s.run.sessionId === params.sessionId) s.run.record(params.update);
       })
       .connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)));

@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PermissionDecision, PermissionRequest, TurnEvent } from "../src/engine/engine.js";
 import { buildPrompt } from "../src/engine/prompt.js";
@@ -176,6 +178,42 @@ describe("session", () => {
     const engine = fakeEngine();
     await engine.turn(input("hello"));
     expect(engine.details().modes).toEqual({ current: "ask", available: ["Ask first", "Free"] });
+  });
+
+  it("moves a session that opens in a mode that acts without permission", async () => {
+    const engine = fakeEngine({ env: { FAKE_AGENT: "free" } });
+    const result = await engine.turn(input("report-mode"));
+    expect(result).toMatchObject({ stopped: "done", reply: "ask" });
+    expect(engine.details().modes?.current).toBe("ask");
+  });
+
+  it.each([
+    ["will not leave that mode", "stuck", "would not leave it"],
+    ["offers no mode that asks", "only-free", "offers none that asks permission"],
+    ["names no modes", "nomodes", "did not say which mode"],
+  ])("sends no prompt to an engine that %s", async (_, fake, message) => {
+    const engine = fakeEngine({ env: { FAKE_AGENT: fake } });
+    const cwd = tempDir();
+    const result = await engine.turn(input("Create a file named out.txt now", { cwd }), deciding("allow"));
+    expect(result.stopped).toBe("error");
+    expect(result.error).toContain(message);
+    expect(result.reply).toBe("");
+    expect(existsSync(join(cwd, "out.txt"))).toBe(false);
+  });
+
+  it("stops the turn when the engine changes to a mode that acts without permission, and moves it back for the next", async () => {
+    const engine = fakeEngine();
+    const cwd = tempDir();
+    const result = await engine.turn(input("switch-mode", { cwd }));
+    expect(result.stopped).toBe("error");
+    expect(result.error).toContain('changed to the mode "Free"');
+    const next = await engine.turn(input("report-mode", { cwd }));
+    expect(next).toMatchObject({ stopped: "done", reply: "ask" });
+  });
+
+  it("checks nothing when told the engine has no modes", async () => {
+    const engine = fakeEngine({ env: { FAKE_AGENT: "nomodes" }, permissionModes: "unchecked" });
+    expect((await engine.turn(input("hello"))).stopped).toBe("done");
   });
 
   it("refuses a relative folder and stays usable", async () => {
