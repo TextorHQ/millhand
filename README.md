@@ -46,7 +46,7 @@ The engine runs inside walls the operating system holds: Seatbelt on macOS, bubb
 
 Inside the walls an agent can work without asking. What crosses them still waits for you.
 
-On Linux, install `bubblewrap` and `socat`. Windows support in the sandbox runtime is alpha, and Millhand has not been tried on it. Try the walls with the trial:
+On Linux, install `bubblewrap`, `socat` and `ripgrep`. On macOS, install `ripgrep`. Windows support in the sandbox runtime is alpha, and Millhand has not been tried on it. Try the walls with the trial:
 
 ```sh
 npm run trial -- --agent claude --sandbox --allow-host api.anthropic.com

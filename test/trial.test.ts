@@ -94,7 +94,8 @@ describe("trial start-up and usage errors exit 2", () => {
   }, 30_000);
 
   it.skipIf(process.platform === "win32")("runs the checks inside the sandbox when asked, and says so", async () => {
-    const { code, out } = await trial(["--command", fakeCommand, "--sandbox"]);
+    const { code, out, err } = await trial(["--command", fakeCommand, "--sandbox"]);
+    expect(err).toBe("");
     expect(code).toBe(0);
     expect(out).toContain("Sandbox: on. It may write in ");
     expect(out).toContain("it may reach no host.");

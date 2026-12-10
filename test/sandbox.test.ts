@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeEngine, input, tempDir } from "./helpers.js";
 
-// The sandbox needs macOS, or Linux with bubblewrap and socat. On those it must work: a missing part fails these tests.
+// The sandbox needs macOS, or Linux with bubblewrap, socat and ripgrep. On those it must work: a missing part fails these tests.
 describe.skipIf(process.platform === "win32")("sandbox", () => {
   function setup() {
     const work = tempDir();
@@ -11,7 +11,12 @@ describe.skipIf(process.platform === "win32")("sandbox", () => {
     const secret = join(tempDir(), "key");
     writeFileSync(secret, "s3cret");
     const engine = fakeEngine({ sandbox: { write: [work], denyRead: [secret], hosts: [] } });
-    const say = async (event: string) => (await engine.turn(input(event, { cwd: work }))).reply;
+    const say = async (event: string) => {
+      const result = await engine.turn(input(event, { cwd: work }));
+      // A sandbox that cannot start must fail the test with its own words, not with an empty reply.
+      if (result.stopped === "error") throw new Error(result.error);
+      return result.reply;
+    };
     return { work, outside, secret, say };
   }
 
