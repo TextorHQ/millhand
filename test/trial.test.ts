@@ -99,12 +99,12 @@ describe("trial start-up and usage errors exit 2", () => {
     expect(err).toContain("sign in");
   }, 30_000);
 
-  it("refuses a folder that already holds the trial's file", async () => {
+  it("refuses a folder that is not empty", async () => {
     const folder = tempDir();
     writeFileSync(join(folder, "millhand-trial.txt"), "mine\n");
     const { code, err } = await trial(["--command", fakeCommand, "--cwd", folder]);
     expect(code).toBe(2);
-    expect(err).toContain("already exists");
+    expect(err).toContain("is not empty");
     expect(readFileSync(join(folder, "millhand-trial.txt"), "utf8")).toBe("mine\n");
   }, 30_000);
 });
