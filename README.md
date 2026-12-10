@@ -75,8 +75,6 @@ CLAUDE_CODE_EXECUTABLE="$(command -v claude)" npm run trial -- --agent claude --
 
 This ran on macOS 27 with Claude Code 2.1.340. Give `--allow-write` the folder your sign-in lives in if it is not `~/.claude`. The last two hosts and `~/.npm` are there only because `npx` fetches the adapter; install the adapter yourself and they can go. This list is one that works, not yet the smallest one. Other engines' needs are not mapped yet.
 
-With the installed Claude Code the trial's first check can fail for a reason that has nothing to do with the sandbox: the turn without priming may find the code word in the record of the turn with it.
-
 ## One turn
 
 1. Something arrives: a message, a routine, an event.
