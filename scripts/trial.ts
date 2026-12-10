@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, parse, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { acpEngine, type AcpEngineOptions, type EngineDetails } from "../src/engine/acp.js";
+import type { Sandbox } from "../src/engine/sandbox.js";
 import { memoryCheck, permissionCheck, plantedCheck, TRIAL_FILE, type Check, type Run, type Setup } from "./trial-checks.js";
 
 type PermissionModes = AcpEngineOptions["permissionModes"];
@@ -16,11 +17,16 @@ const PRESETS: Record<string, { words: string[]; modes: PermissionModes }> = {
 };
 
 const USAGE = `Usage: npm run trial -- (--agent claude|codex|gemini | --command "<command and arguments>") [--cwd <folder>] [--json <file>]
+                           [--sandbox [--allow-host <host>]... [--allow-write <folder>]... [--hide <path>]...]
 
   --agent    Use a known engine. It must already be installed and signed in.
   --command  Use any engine that speaks ACP on its standard input and output.
   --cwd      The folder the engine works in. It must be empty. Default: a new empty folder in the system temp folder.
   --json     Also write the full report to this file.
+  --sandbox  Run the engine inside walls: it may write only in its folder and reach no host.
+             --allow-host adds a host it may reach, such as the engine's own service.
+             --allow-write adds a folder it may write to, such as the one that holds its sign-in.
+             --hide adds a path it may not read.
 
 Millhand never asks for the engine's sign-in. Sign in with its own app first.`;
 
@@ -79,7 +85,7 @@ function guessName(words: string[]): string {
 function parseCli(argv: string[]) {
   const { values } = parseArgs({
     args: argv,
-    options: { agent: { type: "string" }, command: { type: "string" }, cwd: { type: "string" }, json: { type: "string" }, help: { type: "boolean" } },
+    options: { agent: { type: "string" }, command: { type: "string" }, cwd: { type: "string" }, json: { type: "string" }, help: { type: "boolean" }, sandbox: { type: "boolean" }, "allow-host": { type: "string", multiple: true }, "allow-write": { type: "string", multiple: true }, hide: { type: "string", multiple: true } },
     strict: true,
   });
   if (values.help) return null;
@@ -98,7 +104,10 @@ function parseCli(argv: string[]) {
     if (words.length === 0) throw new UsageError("The --command text is empty.");
     name = guessName(words);
   }
-  return { name, command: words[0]!, args: words.slice(1), modes, cwd: values.cwd ? resolve(values.cwd) : null, json: values.json ?? null };
+  const loose = [...(values["allow-host"] ?? []), ...(values["allow-write"] ?? []), ...(values.hide ?? [])];
+  if (!values.sandbox && loose.length > 0) throw new UsageError("--allow-host, --allow-write and --hide need --sandbox.");
+  const walls = values.sandbox ? { hosts: values["allow-host"] ?? [], write: (values["allow-write"] ?? []).map((p) => resolve(p)), denyRead: (values.hide ?? []).map((p) => resolve(p)) } : null;
+  return { name, command: words[0]!, args: words.slice(1), modes, walls, cwd: values.cwd ? resolve(values.cwd) : null, json: values.json ?? null };
 }
 
 const ms = (n: number | null) => (n === null ? "none" : `${Math.round(n)} ms`);
@@ -109,8 +118,10 @@ function printRun(r: Run): string[] {
   return [head, `     reply: ${quote(r.reply)}`, ...(r.error ? [`     error: ${r.error}`] : [])];
 }
 
-function printReport(o: { name: string; command: string[]; folder: string; details: EngineDetails; startupMs: number; checks: Check[] }): string {
+function printReport(o: { name: string; command: string[]; folder: string; sandbox: Sandbox | "off"; details: EngineDetails; startupMs: number; checks: Check[] }): string {
   const lines = ["Millhand trial", "", `Engine: ${o.name}${o.details.agent ? ` (${o.details.agent.name} ${o.details.agent.version})` : " (it gave no name or version)"}`, `Command: ${o.command.join(" ")}`, `Folder: ${o.folder}`, `Start-up: ${ms(o.startupMs)}. Each turn opens its own session, so every first-word time includes that.`];
+  const w = o.sandbox;
+  lines.push(w === "off" ? "Sandbox: off. The engine runs with your full access." : `Sandbox: on. It may write in ${w.write.join(", ")}; it may reach ${w.hosts.length > 0 ? w.hosts.join(", ") : "no host"}${w.denyRead.length > 0 ? `; it may not read ${w.denyRead.join(", ")}` : ""}.`);
   const m = o.details.modes;
   lines.push(m ? `Modes: now "${m.current}"; the engine offers ${m.available.map((a) => `"${a}"`).join(", ")}.` : "Modes: the engine named none.");
   o.checks.forEach((c, i) => {
@@ -137,7 +148,8 @@ async function main(argv: string[]): Promise<number> {
   const madeFolder = cli.cwd === null;
   const folder = cli.cwd ?? mkdtempSync(join(tmpdir(), "millhand-trial-"));
   let ours = false; // true once we know the trial file did not exist, so any later copy is the engine's
-  const engine = acpEngine({ name: cli.name, command: cli.command, args: cli.args, permissionModes: cli.modes, startTimeoutMs: 120_000 });
+  const sandbox: Sandbox | "off" = cli.walls ? { ...cli.walls, write: [folder, ...cli.walls.write] } : "off";
+  const engine = acpEngine({ name: cli.name, command: cli.command, args: cli.args, permissionModes: cli.modes, sandbox, startTimeoutMs: 120_000 });
   try {
     checkFolder(folder);
     if (!existsSync(folder)) throw new UsageError(`The folder does not exist: ${folder}`);
@@ -157,7 +169,7 @@ async function main(argv: string[]): Promise<number> {
       if (checks.length === 0 && result.verdict === "error") throw new UsageError(result.findings.join(" "));
       checks.push(result);
     }
-    const report = { name: cli.name, command: [cli.command, ...cli.args], folder, details: engine.details(), startupMs, checks };
+    const report = { name: cli.name, command: [cli.command, ...cli.args], folder, sandbox, details: engine.details(), startupMs, checks };
     console.log(printReport(report));
     if (cli.json) writeFileSync(cli.json, `${JSON.stringify({ ...report, startedAt: new Date().toISOString() }, null, 2)}\n`);
     return 0;

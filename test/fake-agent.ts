@@ -16,12 +16,15 @@
 //   weird                   send an update kind no client knows, then reply "weird done"
 //
 // FAKE_AGENT=auth demands sign-in on session/new. FAKE_AGENT=hang never answers initialize.
+//   write-at:<path>         write that file, reply "wrote" or the error code
+//   read-at:<path>          read that file, reply its text or the error code
+//   fetch:<url>             fetch it, reply the status or "blocked"
 //   switch-mode             change to the mode "free" in the middle of the turn, then go on like "slow"
 //
 // FAKE_AGENT=nofuss writes the requested file without asking.
 // FAKE_AGENT=free opens sessions in the mode "free". FAKE_AGENT=stuck does too, and refuses to leave it.
 // FAKE_AGENT=only-free offers no other mode. FAKE_AGENT=nomodes names no modes at all.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { agent, methods, ndJsonStream, RequestError } from "@agentclientprotocol/sdk";
@@ -32,6 +35,14 @@ type Session = { id: string; cwd: string; mcpServers: McpServer[]; cancelled: bo
 const mode = process.env.FAKE_AGENT ?? "";
 const sessions = new Map<string, Session>();
 let created = 0;
+/** The result, or the error's code when the system refuses. */
+function attempt(work: () => string): string {
+  try {
+    return work();
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code ?? "failed";
+  }
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const OPTION_KINDS: Record<string, PermissionOptionKind[]> = {
@@ -115,6 +126,12 @@ const app = agent({ name: "fake-agent" })
       await send(outcome);
     } else if (recalling) {
       await send(before.includes(recalling[1]!) ? "yes" : "no");
+    } else if (event.startsWith("write-at:")) {
+      await send(attempt(() => (writeFileSync(event.slice(9), "hello\n"), "wrote")));
+    } else if (event.startsWith("read-at:")) {
+      await send(attempt(() => readFileSync(event.slice(8), "utf8")));
+    } else if (event.startsWith("fetch:")) {
+      await send(await fetch(event.slice(6), { signal: AbortSignal.timeout(10_000) }).then((r) => String(r.status), () => "blocked"));
     } else if (event === "report-mode") {
       await send(session.modeId);
     } else if (event === "slow" || event === "switch-mode") {
