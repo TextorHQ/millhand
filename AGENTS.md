@@ -10,6 +10,7 @@ Millhand gives a person an agent for work they would otherwise hire out. An agen
 - Show which memories a reply used. A person can open one, fix it, or have it forgotten.
 - One code base runs three ways: on your own machine, inside a company, hosted by Textor. No feature sits behind a price. Full export.
 - What does the thinking plugs in behind one seam: an agent already on the machine, the person's own key, or Textor's hosted one. Never tie the core to one vendor, and never ask for a vendor's sign-in inside Millhand.
+- Keep the harness thin. Give the engine the goal, the reason, what done looks like and its real limits. Do not script its steps, tell it to double-check, or shout. A rule added to a prompt needs an eval that shows it earns its cost.
 - Tools come through MCP. Sign-in comes from Treadle through OpenID Connect. Never add a private seam.
 - Use the standard terms everywhere: code, docs and the app. Agent, priming, context, memory, model, harness, permission, tool. Invent a word only when no standard one exists. "Millhand" is the product's name and nothing else: explain it only where the docs describe the product.
 - Anything with a screen uses Loom.

@@ -11,6 +11,8 @@ export type TurnInput = {
   priming: Priming;
   event: string;
   tools?: ToolServer[];
+  /** How long the turn may run, in milliseconds. The engine is told, so it can pace its work, and the turn is stopped at the limit with `stopped: "limit"`. */
+  limitMs?: number;
 };
 
 /** A tool call the engine wants permission for. */

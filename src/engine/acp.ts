@@ -162,6 +162,17 @@ class AcpEngineImpl implements AcpEngine {
       breached ??= reason;
       cancel();
     };
+    // Set when the turn ran out of the time it was given. The turn is stopped and reported as "limit".
+    let outOfTime = false;
+    const limitTimer =
+      input.limitMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            outOfTime = true;
+            cancel();
+          }, input.limitMs);
+    /** What a stop we caused ourselves is reported as, or null when the engine or the caller ended the turn. */
+    const ownStop = (): TurnResult | null => (breached ? run.result("error", breached) : outOfTime ? run.result("limit") : null);
     this.state = { kind: "turn", live, session: s.session, run, breach };
 
     let graceTimer: NodeJS.Timeout | undefined;
@@ -183,30 +194,32 @@ class AcpEngineImpl implements AcpEngine {
       await this.holdMode(live, session);
       if (run.cancelling) {
         this.backToReady(live, session);
-        return run.result("cancelled");
+        return ownStop() ?? run.result("cancelled");
       }
 
       const prompt = live.conn.agent
-        .request(methods.agent.session.prompt, { sessionId: session.id, prompt: buildPrompt(input.priming, input.event) })
+        .request(methods.agent.session.prompt, { sessionId: session.id, prompt: buildPrompt(input.priming, input.event, input.limitMs) })
         .then((r) => ({ tag: "response" as const, stop: toStopped(r.stopReason) }));
       const outcome = await this.guard(live, Promise.race([prompt, graceExpired]));
 
       if (outcome.tag === "grace") {
         await this.fail(live, "The engine did not stop when asked, so I closed it.");
-        return breached ? run.result("error", breached) : run.result("cancelled");
+        return ownStop() ?? run.result("cancelled");
       }
       this.backToReady(live, session);
-      return breached ? run.result("error", breached) : run.result(outcome.stop);
+      return ownStop() ?? run.result(outcome.stop);
     } catch (e) {
       if (this.isClosed()) return run.result("cancelled");
       const { message, fatal } = explain(e, this.name);
       if (fatal) await this.fail(live, message);
       else this.backToReady(live, this.sessionOf(this.state));
-      if (breached) return run.result("error", breached);
+      const own = ownStop();
+      if (own) return own;
       // After a cancel, an error from the engine is how some engines say "stopped".
       return run.cancelling && !fatal ? run.result("cancelled") : run.result("error", message);
     } finally {
       clearTimeout(graceTimer);
+      clearTimeout(limitTimer);
       on.signal?.removeEventListener("abort", cancel);
       // Stray permission requests and updates from a turn that is over must find no turn.
       run.cancelPermissions();

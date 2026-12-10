@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PermissionDecision, PermissionRequest, TurnEvent } from "../src/engine/engine.js";
-import { buildPrompt } from "../src/engine/prompt.js";
+import { buildPrompt, limitNote } from "../src/engine/prompt.js";
 import { fakeEngine, input, tempDir } from "./helpers.js";
 
 const primed = (text: string) => ({
@@ -209,6 +209,17 @@ describe("session", () => {
     expect(result.error).toContain('changed to the mode "Free"');
     const next = await engine.turn(input("report-mode", { cwd }));
     expect(next).toMatchObject({ stopped: "done", reply: "ask" });
+  });
+
+  it("tells the engine its time limit and stops the turn at it", async () => {
+    const engine = fakeEngine();
+    const cwd = tempDir();
+    const told = await engine.turn(input("hello", { cwd, limitMs: 60_000 }));
+    expect(echoed(told.reply)).toEqual([limitNote(60_000), "hello"]);
+    const late = await engine.turn(input("slow", { cwd, limitMs: 400 }));
+    expect(late.stopped).toBe("limit");
+    expect(late.reply).toMatch(/^w1 /);
+    expect((await engine.turn(input("recall:hello", { cwd }))).reply).toBe("yes");
   });
 
   it("checks nothing when told the engine has no modes", async () => {
