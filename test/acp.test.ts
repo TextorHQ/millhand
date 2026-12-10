@@ -222,6 +222,15 @@ describe("session", () => {
     expect((await engine.turn(input("recall:hello", { cwd }))).reply).toBe("yes");
   });
 
+  it("keeps what the engine wrote to its error stream, with sign-in details masked", async () => {
+    const engine = fakeEngine();
+    const result = await engine.turn(input("error-loud"));
+    expect(result.stopped).toBe("error");
+    const { stderr } = engine.details();
+    expect(stderr).toContain("connect failed via http://***@localhost:9 (EPROXY)");
+    expect(stderr).not.toContain("s3cret");
+  });
+
   it("checks nothing when told the engine has no modes", async () => {
     const engine = fakeEngine({ env: { FAKE_AGENT: "nomodes" }, permissionModes: "unchecked" });
     expect((await engine.turn(input("hello"))).stopped).toBe("done");

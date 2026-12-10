@@ -37,6 +37,8 @@ export type EngineDetails = {
   agent: { name: string; version: string } | null;
   /** From the latest `session/new`, when the engine gives it. How the engine decides what needs a yes. */
   modes: { current: string; available: string[] } | null;
+  /** The last of what the engine wrote to its error stream, with sign-in details in addresses masked. For finding out why a turn failed. */
+  stderr: string;
 };
 
 export interface AcpEngine extends Engine {
@@ -78,6 +80,11 @@ type State =
 
 const AUTH_REQUIRED = -32000;
 
+/** Hides the name and password in any address, such as the sandbox proxy's, before a person or a report sees it. */
+export function maskAddresses(text: string): string {
+  return text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1***@");
+}
+
 function nameOf(modes: { current: string; available: Mode[] }): string {
   return modes.available.find((m) => m.id === modes.current)?.name ?? modes.current;
 }
@@ -91,6 +98,7 @@ class AcpEngineImpl implements AcpEngine {
   private state: State = { kind: "idle" };
   private lastSession: Session | null = null;
   private lastAgent: EngineDetails["agent"] = null;
+  private lastStderr: () => string = () => "";
   /** One engine session per thread, folder and tool set. They live as long as the process. */
   private readonly sessions = new Map<string, Session>();
   private readonly startTimeoutMs: number;
@@ -104,7 +112,7 @@ class AcpEngineImpl implements AcpEngine {
 
   details(): EngineDetails {
     const modes = this.lastSession?.modes;
-    return { agent: this.lastAgent, modes: modes ? { current: modes.current, available: modes.available.map((m) => m.name) } : null };
+    return { agent: this.lastAgent, modes: modes ? { current: modes.current, available: modes.available.map((m) => m.name) } : null, stderr: maskAddresses(this.lastStderr()) };
   }
 
   async start(): Promise<EngineDetails> {
@@ -357,6 +365,7 @@ class AcpEngineImpl implements AcpEngine {
       .connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)));
 
     const live: Live = { child, conn, exited, stderr: () => stderrTail, agent: null };
+    this.lastStderr = live.stderr;
     try {
       const init = await this.guard(
         live,

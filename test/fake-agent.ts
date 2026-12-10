@@ -12,6 +12,7 @@
 //   recall:<word>           reply "yes" if an earlier prompt in this session held <word>, else "no"
 //   report                  reply with the session folder, tool servers and counts
 //   tool                    send a tool call and its update, then reply "tool done"
+//   error-loud              write a line with an address to the error stream, then end with a protocol error
 //   refuse / limit / error  end with a refusal, the token limit, or a protocol error
 //   weird                   send an update kind no client knows, then reply "weird done"
 //
@@ -167,6 +168,10 @@ const app = agent({ name: "fake-agent" })
     } else if (event === "limit") {
       await send("cut");
       return { stopReason: "max_tokens" };
+    } else if (event === "error-loud") {
+      process.stderr.write("connect failed via http://user:s3cret@localhost:9 (EPROXY)\n");
+      await sleep(50);
+      throw RequestError.internalError(undefined, "the fake broke");
     } else if (event === "error") {
       throw RequestError.internalError(undefined, "the fake broke");
     } else if (event === "weird") {

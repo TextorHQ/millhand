@@ -175,6 +175,9 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   } catch (e) {
     console.error(`Could not run the trial: ${(e as Error).message}`);
+    // A failed turn often says only "internal error". What the engine wrote to its error stream is where the cause is.
+    const said = engine.details().stderr.trim();
+    if (said) console.error(`The engine's last error output:\n${said}`);
     return 2;
   } finally {
     await engine.close();
