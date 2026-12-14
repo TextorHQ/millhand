@@ -14,11 +14,11 @@
     "trial": "tsx scripts/trial.ts"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "2.13.2",
+    "@agentclientprotocol/sdk": "2.14.0",
     "@anthropic-ai/sandbox-runtime": "0.0.83"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
